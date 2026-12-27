@@ -32,6 +32,11 @@ env:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      reuse_ci: ${{ steps.ci.outcome == 'success' && steps.ci.outputs.reuse_ci == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,13 +58,25 @@ jobs:
           node scripts/release.mjs clearance "$SUISEI_TAG"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$SUISEI_TAG" --jq .sha)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$DEFAULT_BRANCH" --jq .merge_base_commit.sha)" = "$GITHUB_SHA"
+      - name: Look for successful desktop tests on this exact commit
+        id: ci
+        if: inputs.channel == 'stable'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/verified-ci.mjs
   tests:
     needs: validate
+    if: needs.validate.outputs.reuse_ci != 'true'
     uses: ./.github/workflows/desktop.yml
     with:
       tests_only: true
   package:
-    needs: tests
+    needs: [validate, tests]
+    if: >-
+      ${{ !cancelled() && needs.validate.result == 'success' &&
+          (needs.tests.result == 'success' ||
+           (needs.tests.result == 'skipped' && needs.validate.outputs.reuse_ci == 'true')) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     environment: ${{ inputs.channel }}-${{ matrix.bundle }}
@@ -146,6 +163,7 @@ jobs:
           retention-days: 7
   publish:
     needs: package
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
     runs-on: ubuntu-latest
     environment: release
     permissions:

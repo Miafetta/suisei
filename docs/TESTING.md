@@ -20,6 +20,8 @@ Mac 将 `chromium` 换为 `webkit`。普通 CI 的 Release 测试限定为 `--li
 
 `verify-macos.test.sh` 用模拟的工具输出测试两种签名模式及拒绝路径，无需证书，也不会挂载镜像。实际 DMG 和系统签名状态仍需在 Apple Silicon 上验证。
 
+`node --test tests/release.test.mjs` 使用合成的 GitHub 响应验证[正式版测试复用规则](RELEASES.md#复用双平台测试结果)。覆盖完整 SHA 命中、来源不符、缺少平台、跳过步骤、重跑期间记录变化和 API 错误。修改 `desktop.yml` 的矩阵、运行器或测试命令时，同时检查 `scripts/verified-ci.mjs` 中的作业和步骤名称。测试无需令牌，也不会触发发布。
+
 ## 回归范围
 
 - 用 v1 设置模拟写入前中断、写入被占用、重复升级、旧信任失效、冲突目录和未知格式。验证新旧两把锁互斥，自启动不随旧授权打开。
