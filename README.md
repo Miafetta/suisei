@@ -1,0 +1,90 @@
+# Suisei
+
+<p align="center">
+  <img src="src-tauri/icons/icon.png" width="120" alt="Suisei 双彗图标">
+</p>
+
+<p align="center">
+  <a href="docs/RELEASES.md"><img src="https://img.shields.io/badge/Release-unreleased-lightgrey" alt="Unreleased"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/Windows-x64-0078D4?logo=windows" alt="Windows x64">
+  <img src="https://img.shields.io/badge/macOS-ARM64-222222?logo=apple" alt="macOS ARM64">
+  <img src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri" alt="Tauri 2">
+  <img src="https://img.shields.io/badge/Vue-3-42B883?logo=vuedotjs" alt="Vue 3">
+</p>
+
+<p align="center">
+  <a href="docs/README.md">English</a> | 简体中文
+</p>
+
+**Suisei** 是一款用于迁移本地 Codex 会话的桌面应用。在 CC Switch 中切换账号或 API 服务商后，Suisei 会按你确认的规则更新会话归属，让你在原项目中继续之前的对话。
+
+> Suisei 是独立的第三方项目，与 OpenAI、Codex 和 CC Switch 团队无隶属关系，未经其官方认证。
+
+## 功能
+
+- **会话迁移**覆盖本机所有项目。未归档会话统一跟随当前账号，不支持逐条选择。
+- **已归档会话**默认保留在主账号下，也可以随未归档会话一起迁移。
+- **迁移预览**显示目标账号、工作区、API 地址和受影响的会话数量。
+- **自动同步**仅对已信任的目标生效。切回这些目标时无需再次确认，可随时暂停同步或撤销信任。
+- **本地备份**在更新会话前自动创建。你可以查看同步记录、管理备份，并在操作中断后检查恢复选项。
+
+## 迁移示例
+
+假设你正在调试一个项目，主账号 A 的额度已经用尽。你可以在 CC Switch 中切换到账号 B，在 Suisei 中确认迁移，然后回到 Codex 打开原会话，继续调试。
+
+| 确认迁移范围 | 迁移后的会话归属 |
+| --- | --- |
+| [![迁移前确认 12 个未归档会话将跟随账号 B](docs/assets/preview-zh.png)](docs/assets/preview-zh.png) | [![迁移后未归档会话归账号 B，已归档会话留在主账号 A](docs/assets/overview-zh.png)](docs/assets/overview-zh.png) |
+
+示例使用模拟数据。12 个未归档会话迁移到账号 B，已归档会话仍保留在主账号 A 下。
+
+## 安装
+
+Suisei 尚未发布安装包。首发版本面向 Windows 和 macOS。
+
+- **Windows x64** 版使用 NSIS 安装程序，需要 WebView2 运行时。
+- **macOS ARM64** 版提供 DMG 磁盘映像，适用于运行 macOS 14 或更高版本的 Apple Silicon Mac。
+
+安装前，请按[安装与校验指南](docs/USAGE.md)使用同一版本的 `SHA256SUMS` 校验安装包，并核对签名状态。从 Codex Provider Sync 升级时，请保留原有数据并按[升级指南](docs/MIGRATION.md)操作。
+
+## 快速开始
+
+### 首次绑定
+
+> Suisei 在 macOS 上默认以只读模式启动。首次绑定前，请在「同步概览」中选择「允许修改数据…」。
+
+1. 单独备份本机会话，停用其他会话同步工具，并在 CC Switch 中关闭「统一 Codex 会话历史」。
+2. 在 CC Switch 中选择 OpenAI 直连，登录要绑定的主账号。
+3. 在 Suisei 的「同步概览」中点击「预览同步设置」。核对主账号、归档规则和迁移范围后，点击「绑定并开启自动同步」。
+
+### 日常切换
+
+1. 在 CC Switch 中切换账号或 API 服务商。Suisei 仅支持可核验的直连配置，不支持代理接管、聚合路由或故障转移。
+2. 首次使用新目标时，在 Suisei 中点击「查看同步目标」，核对账号、工作区和 API 地址。如有待迁移的会话，确认范围后点击「信任并同步」。
+3. 当 Suisei 显示「会话已同步」时，回到 Codex 打开原项目中的会话。若仍显示旧内容，请重新打开该会话。按默认归档规则，需切回主账号查看归档。
+
+仅使用 API 密钥时，Suisei 将未归档会话分配给最近一次核验的 OpenAI 账号。如果没有核验记录，则使用主账号。仅更换密钥可能沿用已有的信任设置。详见[使用指南](docs/USAGE.md)。
+
+## 隐私
+
+Suisei 在本机处理会话和备份，不上传对话，也不跨设备同步。**本机其他账号可能看到迁移后的会话。**
+
+使用第三方 API 继续对话时，Codex 可能将已加载的消息发送给该服务商。暂停自动同步无法阻止这一行为。请确认你有权共享这些内容，并妥善保管本地备份。详见[隐私说明](docs/PRIVACY.md)。
+
+## 开发文档
+
+- [从源码构建](docs/BUILDING.md)
+- [运行测试](docs/TESTING.md)
+- [构建与发布流程](docs/RELEASES.md)
+- [更新记录](CHANGELOG.md)
+
+## 参与贡献
+
+提交问题或拉取请求前，请阅读[贡献指南](CONTRIBUTING.md)。公开反馈请使用模拟数据，勿附真实会话、凭据或备份。安全问题请按[安全政策](SECURITY.md)私下报告。
+
+## 许可证
+
+[MIT License](LICENSE) © 2026 Miafetta，包含 Suisei 双彗图标。
+
+供应商列表中的 OpenAI 图形来自 Simple Icons 14.15.0，仅用于识别服务。OpenAI 名称与标识归 OpenAI 所有，图形来源许可不授予商标权。依赖、图形来源及商标使用风险见[第三方声明](docs/THIRD_PARTY_NOTICES.md)。

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 72 72" fill="none" stroke-linecap="round">
+  <rect width="72" height="72" rx="16.56" fill="#faf8f5"/>
+  <defs>
+    <g id="duo-tail">
+      <path fill="#198675" d="M14.17 30.56A22.5 22.5 0 0 1 42.2 14.37A7.3 7.3 0 1 1 37.57 28.2C30.67 25.55 22.18 29.19 17.47 32.74A2.1 2.1 0 0 1 14.17 30.56Z"/>
+      <path d="M53.01 24.39A20.6 20.6 0 0 1 56.4 33.13" fill="none" stroke="#96d6c6" stroke-width="3.8"/>
+    </g>
+    <path id="duo-star" d="M-1.25-8.9C-1.66-4.81-4.72-1.7-8.91-1.25C-10.36-1.08-10.36 1.08-8.91 1.25C-4.72 1.7-1.66 4.81-1.25 8.9C-1.08 10.37 1.08 10.37 1.25 8.9C1.66 4.81 4.72 1.7 8.91 1.25C10.36 1.08 10.36-1.08 8.91-1.25C4.72-1.7 1.66-4.81 1.25-8.9C1.08-10.37-1.08-10.37-1.25-8.9Z"/>
+  </defs>
+  <g transform="rotate(-22 36 36)">
+    <use href="#duo-tail"/>
+    <use href="#duo-tail" transform="rotate(180 36 36)"/>
+  </g>
+  <use href="#duo-star" fill="#198675" transform="translate(36 36) scale(.53)"/>
+</svg>

@@ -1,0 +1,35 @@
+# 测试
+
+按[构建指南](BUILDING.md)安装依赖。用临时用户目录、合成会话和测试数据库运行。不要把日常使用的 Codex、CC Switch 或已有备份复制到测试夹具。
+
+```sh
+node --test tests/release.test.mjs
+bash tests/verify-macos.test.sh
+cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+npm test
+npx playwright install chromium
+npm run test:ui
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets --no-default-features -- -D warnings
+cargo test --release --locked --manifest-path src-tauri/Cargo.toml
+```
+
+Mac 将 `chromium` 换为 `webkit`。普通 CI 的 Release 测试限定为 `--lib`。`npm test` 运行无默认特性的核心，`test:ui` 包含类型检查、生产构建、Playwright 和模拟 IPC。进程锁测试由父用例启动辅助进程。桌面、核心和 Release 配置包含重复测试，不要将数字相加。
+
+`verify-macos.test.sh` 用模拟的工具输出测试两种签名模式及拒绝路径，无需证书，也不会挂载镜像。实际 DMG 和系统签名状态仍需在 Apple Silicon 上验证。
+
+## 回归范围
+
+- 用 v1 设置模拟写入前中断、写入被占用、重复升级、旧信任失效、冲突目录和未知格式。验证新旧两把锁互斥，自启动不随旧授权打开。
+- 分别检查原格式和新格式备份，确认损坏或不确定状态下不写入。用旧令牌、错误分类、修改后的清单和重复确认验证恢复保护。
+- 在第二次占用检查期间模拟全前值、全后值、清单变化、第二份待恢复记录和新增占用。每次都应拒绝旧动作。分别验证空暂存目录、非空目录缺清单、未知字段、旧设置连续两次迁移失败及补齐副本后重试。
+- Windows 测试用内存中的注册表值检查当前用户、全机冲突、引号、路径、参数及系统禁用状态。跨平台使用合成 plist 和模拟读写检查参数、回读失败、重复操作和保存失败回退。原生验收需另查普通与提升权限启动、系统禁用、双进程唤回、升级后删除数据提示的取消与继续分支、静默卸载保护。
+- 以窄窗口、中英文、明暗主题、减少动态效果和键盘检查时间消歧、单项删除、选择菜单、焦点返回、撤销信任及提示。紧凑预览中风险说明在首屏，影响数量通过局部滚动查看。
+- 运行真实安装生命周期测试时使用一次性系统用户，覆盖首次安装、保留数据升级、重复启动、登录项、登录后后台启动、卸载及重装。检查 Windows WebView2 与 Mac 菜单栏、只读默认值。不要使用生产账号。
+
+## 生成文档截图
+
+先构建前端，再将 `SUISEI_SCREENSHOTS` 设为 `1`，执行 `npx playwright test tests/screenshots.spec.ts`。该测试使用合成快照、固定时钟和本地模拟接口，输出中英文截图到 `docs/assets/`。平时运行不会改写文档截图。
+
+分别检查中文和英文的迁移确认页（`preview`）、同步概览（`overview`）和备份管理（`backups`）。确认页应显示待迁移的 12 个未归档会话。点击确认后，概览应显示未归档会话跟随账号 B，已归档会话仍归主账号 A。截图变化后需重新核对[素材摘要](ASSETS.md)。

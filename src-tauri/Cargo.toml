@@ -1,0 +1,57 @@
+[package]
+name = "suisei"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+publish = false
+license = "MIT"
+authors = ["Miafetta"]
+
+[features]
+default = ["desktop"]
+desktop = ["dep:tauri", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-dialog", "dep:tauri-plugin-notification", "dep:tauri-plugin-autostart", "dep:windows-registry", "dep:plist", "dep:sys-locale", "dep:tauri-build"]
+
+[[bin]]
+name = "suisei"
+required-features = ["desktop"]
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+chrono = "0.4"
+fs2 = "0.4"
+regex = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+tempfile = "3"
+toml = "0.9"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+walkdir = "2"
+zstd = "0.13"
+sys-locale = { version = "0.3", optional = true }
+tauri = { version = "2", features = ["tray-icon"], optional = true }
+tauri-plugin-dialog = { version = "2", optional = true }
+tauri-plugin-notification = { version = "2", optional = true }
+tauri-plugin-single-instance = { version = "2", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = { version = "0.6", optional = true }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(not(windows))'.dependencies]
+tauri-plugin-autostart = { version = "2", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = { version = "1", optional = true }
+
+[dev-dependencies]
+plist = "1"
+
+[build-dependencies]
+tauri-build = { version = "2", optional = true , features = [] }
+
+[profile.release]
+strip = true

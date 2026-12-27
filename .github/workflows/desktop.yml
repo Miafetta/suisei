@@ -1,0 +1,53 @@
+name: Desktop tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      tests_only:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2025, bundle: nsis, browser: chromium}
+          - {os: macos-15, bundle: dmg, browser: webkit}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: rustup show active-toolchain
+      - run: npm ci
+      - run: node --test tests/release.test.mjs
+      - shell: bash
+        run: bash tests/verify-macos.test.sh
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+      - run: npm test
+      - run: npx playwright install ${{ matrix.browser }}
+      - run: npm run test:ui
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets --no-default-features -- -D warnings
+      - run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml --lib
+      - if: ${{ !inputs.tests_only }}
+        run: node scripts/build-desktop.mjs ${{ matrix.bundle }}
+      - if: ${{ !inputs.tests_only }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-${{ matrix.bundle }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
