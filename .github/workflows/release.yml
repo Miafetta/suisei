@@ -7,6 +7,12 @@ on:
         options: [preview, stable]
         required: true
         description: Use vX.Y.Z-preview.N for preview or vX.Y.Z for stable
+      windows_signing:
+        type: choice
+        options: [unsigned, authenticode]
+        default: unsigned
+        required: true
+        description: Windows signing (Authenticode is optional for stable only)
       macos_signing:
         type: choice
         options: [ad-hoc, developer-id]
@@ -21,6 +27,7 @@ concurrency:
 env:
   SUISEI_TAG: ${{ github.ref_name }}
   SUISEI_CHANNEL: ${{ inputs.channel }}
+  SUISEI_WINDOWS_SIGNING: ${{ inputs.windows_signing }}
   SUISEI_MACOS_SIGNING: ${{ inputs.macos_signing }}
 jobs:
   validate:
@@ -85,7 +92,11 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF_PROTECTED" = true
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$SUISEI_TAG" --jq .sha)" = "$GITHUB_SHA"
-      - if: inputs.channel == 'stable' && runner.os == 'Windows'
+      - name: Package and verify the unsigned Windows installer and app
+        if: inputs.channel == 'stable' && runner.os == 'Windows' && inputs.windows_signing == 'unsigned'
+        run: node scripts/build-desktop.mjs nsis bundle
+      - name: Sign and timestamp the Windows installer and app
+        if: inputs.channel == 'stable' && runner.os == 'Windows' && inputs.windows_signing == 'authenticode'
         shell: pwsh
         env:
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
@@ -139,6 +150,8 @@ jobs:
     environment: release
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -156,6 +169,11 @@ jobs:
           node scripts/release.mjs assemble "$SUISEI_TAG"
           (cd release && sha256sum --strict --check SHA256SUMS)
           node scripts/release.mjs notes "$SUISEI_TAG" > "$RUNNER_TEMP/suisei-notes.md"
+      - name: Attest the two installers and their checksum file
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: 'release/*'
+          create-storage-record: false
       - name: Verify the existing tag and publish the checked files
         env:
           GH_TOKEN: ${{ github.token }}

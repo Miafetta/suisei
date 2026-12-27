@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="RELEASES.md"><img src="https://img.shields.io/badge/Release-unreleased-lightgrey" alt="Unreleased"></a>
+  <a href="https://github.com/Miafetta/suisei/releases"><img src="https://img.shields.io/badge/Version-0.1.0-2762a8" alt="Source version 0.1.0"></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Windows-x64-0078D4?logo=windows" alt="Windows x64">
   <img src="https://img.shields.io/badge/macOS-ARM64-222222?logo=apple" alt="macOS ARM64">
@@ -41,12 +41,12 @@ In this example, 12 unarchived sessions move to Account B. Archived sessions sta
 
 ## Installation
 
-No installer has been released yet. The first release will target Windows and macOS.
+Download the installer for your platform and the matching `SHA256SUMS` from [GitHub Releases](https://github.com/Miafetta/suisei/releases). If no stable release is available yet, you can [build from source](BUILDING.md).
 
 - **Windows x64** builds use an NSIS installer and require the WebView2 Runtime.
 - **macOS ARM64** builds ship as a DMG for Apple Silicon Macs running macOS 14 or later.
 
-Before installing, verify the installer against `SHA256SUMS` and check the signing information for the same release. See [installation and verification](USAGE.md). If you’re upgrading from Codex Provider Sync, keep your app data and follow the [upgrade guide](MIGRATION.md).
+By default, the Windows installer and app are unsigned. The macOS app has an ad-hoc signature, the DMG is unsigned, and Apple has not notarized the build. Your system may block installation or launch. Check the release notes and [verify the checksum and build provenance](USAGE.md) before installing. If you’re upgrading from Codex Provider Sync, keep your app data and follow the [upgrade guide](MIGRATION.md).
 
 ## Quick start
 

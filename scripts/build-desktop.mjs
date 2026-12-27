@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import assert from 'node:assert/strict'
-import {checksum, filename, macSigning, takeSigningEnv, version} from './release.mjs'
+import {checksum, filename, macSigning, takeSigningEnv, version, windowsSigning} from './release.mjs'
 
 const bundle = process.argv[2]
 if (!['nsis', 'dmg'].includes(bundle)) throw new Error('Expected nsis or dmg')
@@ -16,8 +16,11 @@ const channel = process.env.SUISEI_CHANNEL ?? 'test'
 assert(['test','preview','stable'].includes(channel))
 const v = version(process.env.SUISEI_TAG)
 const stage = process.argv[3] ?? 'all'
-assert(channel === 'stable' ? ['compile','bundle'].includes(stage) : stage === 'all')
+assert(['compile','bundle'].includes(stage) || (stage === 'all' && channel !== 'stable'))
 const mode = macSigning(channel, process.env.SUISEI_MACOS_SIGNING)
+const windows = windowsSigning(channel, process.env.SUISEI_WINDOWS_SIGNING)
+const signWindows = win && stage === 'bundle' && windows === 'authenticode'
+if (!signWindows) assert(!process.env.WINDOWS_THUMBPRINT, 'Unexpected Windows certificate')
 const signingEnv = takeSigningEnv(process.env, stage, win, mode)
 const host = execFileSync('rustc', ['-vV'], {encoding:'utf8'}).match(/^host: (\S+)/m)?.[1]
 assert.match(host, win ? /^x86_64-pc-windows-(msvc|gnu)$/ : /^aarch64-apple-darwin$/)
@@ -26,15 +29,15 @@ if (stage === 'bundle') {
   const build = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8')).build
   assert(!build.beforeBundleCommand, 'Signing must not run a custom hook')
   const {WINDOWS_THUMBPRINT: thumbprint, APPLE_SIGNING_IDENTITY: identity} = process.env
-  if (win) assert.match(thumbprint, /^[0-9A-F]{40}$/i)
-  else if (mode === 'developer-id') {
+  if (signWindows) assert.match(thumbprint, /^[0-9A-F]{40}$/i)
+  if (!win && mode === 'developer-id') {
     assert.match(identity, /^Developer ID Application: .+/)
     assert(process.env.APPLE_TEAM_ID)
   }
   const signing = win ? {windows: {
     certificateThumbprint: thumbprint, digestAlgorithm: 'sha256', timestampUrl: 'http://timestamp.digicert.com', tsp: true,
   }} : {macOS: {signingIdentity: mode === 'developer-id' ? identity : '-'}}
-  config.push('--config', JSON.stringify({bundle: signing}))
+  if (signWindows || !win) config.push('--config', JSON.stringify({bundle: signing}))
 }
 const { target_directory: target } = JSON.parse(execFileSync('cargo', [
   'metadata', '--locked', '--no-deps', '--format-version', '1', '--manifest-path', 'src-tauri/Cargo.toml',

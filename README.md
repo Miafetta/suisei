@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/RELEASES.md"><img src="https://img.shields.io/badge/Release-unreleased-lightgrey" alt="Unreleased"></a>
+  <a href="https://github.com/Miafetta/suisei/releases"><img src="https://img.shields.io/badge/Version-0.1.0-2762a8" alt="源码版本 0.1.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Windows-x64-0078D4?logo=windows" alt="Windows x64">
   <img src="https://img.shields.io/badge/macOS-ARM64-222222?logo=apple" alt="macOS ARM64">
@@ -41,12 +41,12 @@
 
 ## 安装
 
-Suisei 尚未发布安装包。首发版本面向 Windows 和 macOS。
+请从 [GitHub Releases](https://github.com/Miafetta/suisei/releases) 下载适合你系统的安装包及同一版本的 `SHA256SUMS`。如果页面尚无正式版，可参考[源码构建指南](docs/BUILDING.md)。
 
 - **Windows x64** 版使用 NSIS 安装程序，需要 WebView2 运行时。
 - **macOS ARM64** 版提供 DMG 磁盘映像，适用于运行 macOS 14 或更高版本的 Apple Silicon Mac。
 
-安装前，请按[安装与校验指南](docs/USAGE.md)使用同一版本的 `SHA256SUMS` 校验安装包，并核对签名状态。从 Codex Provider Sync 升级时，请保留原有数据并按[升级指南](docs/MIGRATION.md)操作。
+默认情况下，Windows 安装包和应用未签名，macOS 应用使用临时签名，DMG 未签名，未经 Apple 公证。系统可能阻止安装或启动。请先核对发布说明，按[安装与校验指南](docs/USAGE.md)验证文件摘要和构建来源。从 Codex Provider Sync 升级时，请保留原有数据并按[升级指南](docs/MIGRATION.md)操作。
 
 ## 快速开始
 

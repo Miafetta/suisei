@@ -17,4 +17,4 @@ node --test tests/release.test.mjs
 
 `npm run tauri dev` 会启动原生程序并访问当前用户数据，请仅在隔离环境使用。浏览器中的 Vite 预览没有原生写入权限。测试和发版流程见[测试](TESTING.md)、[发布](RELEASES.md)。
 
-正式工作流将编译和封装拆为 `compile` 与 `bundle` 两个阶段。常规本地构建使用上表命令，无需签名机密、远端审批或发布权限。Mac 默认生成临时签名的应用和未签名的 DMG。正式版可选择 Developer ID 签名和公证，只有该模式需要 App Store Connect API 密钥。相关配置见[发布流程](RELEASES.md)。
+普通 CI 与正式构建都分为 `compile` 和 `bundle` 两个阶段。常规本地构建可使用上表的一步命令，无需证书或发布权限。Windows 默认生成未签名的安装包和应用，Mac 默认生成临时签名的应用和未签名的 DMG。正式发布可单独选择 Authenticode 或 Developer ID 和公证。相关配置见[发布流程](RELEASES.md)。

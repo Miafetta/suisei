@@ -70,12 +70,19 @@ export function macSigning(channel, mode = 'ad-hoc') {
   return mode
 }
 
-export function releaseNotes(channel, mode) {
+export function windowsSigning(channel, mode = 'unsigned') {
+  assert(['test','preview','stable'].includes(channel), 'Unknown release channel')
+  assert(mode === 'unsigned' || (channel === 'stable' && mode === 'authenticode'),
+    'Authenticode requires an explicit stable release')
+  return mode
+}
+
+export function releaseNotes(channel, mode, windowsMode) {
   assert(['preview','stable'].includes(channel))
   const developer = macSigning(channel,mode) === 'developer-id'
-  const windows = channel === 'stable'
+  const windows = windowsSigning(channel, windowsMode) === 'authenticode'
     ? '已验证签名及时间戳 / Authenticode signature and timestamp verified'
-    : '未签名 / Unsigned preview'
+    : '安装包和应用均未签名，Windows 可能阻止运行。 / Unsigned installer and app. Windows may block execution.'
   const mac = developer
     ? 'Developer ID 签名，已公证 / Developer ID signed and notarized'
     : '应用采用临时签名，DMG 未签名，未经 Apple 公证。macOS 可能阻止打开。 / Ad-hoc app signature, unsigned DMG, no Apple notarization. macOS may block launch.'
@@ -133,9 +140,10 @@ if (import.meta.main) {
   const channel = process.env.SUISEI_CHANNEL
   assert(['preview','stable'].includes(channel))
   const mode = macSigning(channel,process.env.SUISEI_MACOS_SIGNING)
+  const windows = windowsSigning(channel,process.env.SUISEI_WINDOWS_SIGNING)
   const v = version(tag)
   if (action === 'clearance') checkClearance(process.env.SUISEI_ASSETS_SHA256)
   if (action === 'assemble') assemble('incoming','release',v)
-  if (action === 'notes') process.stdout.write(releaseNotes(channel, mode))
+  if (action === 'notes') process.stdout.write(releaseNotes(channel, mode, windows))
   else console.log('Suisei', v, action, 'OK')
 }

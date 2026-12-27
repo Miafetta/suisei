@@ -4,7 +4,7 @@
 
 ### 下载与验证
 
-Windows x64 选择文件名以 `-windows-x64-setup.exe` 结尾的安装包，macOS 14+ Apple Silicon 选择 `-macos-arm64.dmg`。下载同一版本的 `SHA256SUMS`，核对完整文件名与 SHA-256。请先查看本次发布的签名状态。系统无法验证发布者时，请停止安装，不要关闭安全防护。
+Windows x64 选择文件名以 `-windows-x64-setup.exe` 结尾的安装包，macOS 14+ Apple Silicon 选择 `-macos-arm64.dmg`。下载同一版本的 `SHA256SUMS`，按[安装指南](https://github.com/Miafetta/suisei/blob/main/docs/USAGE.md)核对文件名、摘要和 GitHub 构建来源证明。请检查本次签名状态。系统可能提示未知发布者或阻止启动。来源无法确认、校验失败或系统策略阻止时请停止安装，不要关闭安全防护。
 
 ### 旧版用户
 

@@ -6,6 +6,13 @@ Suisei 只在本机读取 CC Switch 和 Codex 的设置。需要现有的账号�
 
 安装包与 `SHA256SUMS` 必须来自同一可信交付。校验失败、同名条目重复、签名状态与发布说明不符时，请停止安装。摘要能发现文件变化，单独的摘要不能证明发布者身份。
 
+通过 [GitHub Releases](https://github.com/Miafetta/suisei/releases) 获取安装包。可用新版 GitHub CLI 核对发布工作流的构建来源证明。以下以 v0.1.0 为例，按平台和实际标签替换文件名与版本。请同时检查下方的 SHA-256。来源证明不提供操作系统的开发者身份认证。
+
+```sh
+gh attestation verify Suisei-0.1.0-windows-x64-setup.exe --repo Miafetta/suisei --signer-workflow Miafetta/suisei/.github/workflows/release.yml --source-ref refs/tags/v0.1.0
+gh attestation verify Suisei-0.1.0-macos-arm64.dmg --repo Miafetta/suisei --signer-workflow Miafetta/suisei/.github/workflows/release.yml --source-ref refs/tags/v0.1.0
+```
+
 ### Windows x64
 
 在下载目录使用 PowerShell。版本变化时一并更新文件名。
@@ -18,7 +25,7 @@ if ($matchesForFile.Count -ne 1 -or $matchesForFile[0] -cne "$hash  $name") { th
 "校验通过  $hash"
 ```
 
-在可信环境打开安装器，按提示为当前用户安装。WebView2 缺失时安装器可能需要下载运行时。预览包未签名，Windows 可能提示未知发布者。请勿关闭系统安全防护。
+默认情况下，安装器和应用均未签名，Windows 可能提示未知发布者或阻止运行。请核对来源、签名状态和摘要。来源不明或系统策略阻止安装时请停止，不要关闭安全防护。确认可信后，按提示为当前用户安装。WebView2 缺失时安装器可能需要下载运行时。
 
 ### macOS 14+ Apple Silicon
 

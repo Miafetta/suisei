@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {assemble, assetDigest, checkClearance, checksum, filename, macSigning, releaseNotes, takeSigningEnv, version} from '../scripts/release.mjs'
+import {assemble, assetDigest, checkClearance, checksum, filename, macSigning, releaseNotes, takeSigningEnv, version, windowsSigning} from '../scripts/release.mjs'
 
 const load = file => readFileSync(file, 'utf8')
 const v = version()
@@ -119,6 +119,26 @@ test('compiler and metadata subprocesses cannot inherit signing inputs', () => {
   assert.deepEqual(env,{PATH:'tools'})
 })
 
+test('Windows signing is opt-in for stable and independent of Apple signing', () => {
+  const workflow = load('.github/workflows/release.yml')
+  assert.match(workflow, /windows_signing:[\s\S]*?default: unsigned/)
+  assert.match(workflow, /windows_signing == 'unsigned'\s+run: node scripts\/build-desktop.mjs nsis bundle/)
+  assert.match(workflow, /windows_signing == 'authenticode'[\s\S]*?secrets\.WINDOWS_CERTIFICATE/)
+  for (const channel of ['test','preview','stable']) {
+    assert.equal(windowsSigning(channel),'unsigned')
+    for (const mode of ['','auto','signed','Unsigned']) assert.throws(() => windowsSigning(channel,mode))
+    if (channel !== 'stable') assert.throws(() => windowsSigning(channel,'authenticode'))
+  }
+  for (const mac of ['ad-hoc','developer-id']) {
+    const notes = releaseNotes('stable',mac)
+    assert.match(notes,/Unsigned installer and app/)
+    assert.doesNotMatch(notes,/Authenticode signature and timestamp verified/)
+    const signed = releaseNotes('stable',mac,'authenticode')
+    assert.match(signed,/Authenticode signature and timestamp verified/)
+    assert.doesNotMatch(signed,/Unsigned installer and app/)
+  }
+})
+
 test('stable Mac releases explicitly distinguish ad-hoc from notarized builds', () => {
   const workflow = load('.github/workflows/release.yml')
   assert.match(workflow, /macos_signing:[\s\S]+default: ad-hoc/)
@@ -134,7 +154,7 @@ test('stable Mac releases explicitly distinguish ad-hoc from notarized builds', 
     const notes = releaseNotes(channel,'ad-hoc')
     assert.match(notes, /未经 Apple 公证/)
     assert.doesNotMatch(notes, /Developer ID signed and notarized/)
-    assert.match(notes, channel === 'preview' ? /Unsigned preview/ : /Authenticode signature and timestamp verified/)
+    assert.match(notes, /Unsigned installer and app/)
   }
 })
 
