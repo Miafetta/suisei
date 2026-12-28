@@ -7,6 +7,7 @@ import {
 import StatusArt from './StatusArt.vue'
 import ProviderIcon from './ProviderIcon.vue'
 import Layer from './Layer.vue'
+import AccountCatalog from './AccountCatalog.vue'
 import RepairProgress from './RepairProgress.vue'
 import type { ResolvedLanguage, View, WireSnapshot } from '../contract'
 import type { Session } from '../session'
@@ -23,7 +24,7 @@ const props = defineProps<{
 }>()
 
 type ArtMode = 'ok' | 'working' | 'pause' | 'setup' | 'confirm' | 'conflict' | 'recover'
-type ActionKind = 'sync' | 'pause' | 'resume' | 'bind' | 'enable' | 'recover' | 'refresh'
+type ActionKind = 'sync' | 'pause' | 'resume' | 'bind' | 'enable' | 'recover' | 'refresh' | 'accounts'
 
 interface HomeAction {
   kind: ActionKind
@@ -56,6 +57,7 @@ interface RouteRow {
 
 const s = computed(() => props.view.preview?.before ?? props.view.state)
 const writeOpen = ref(false)
+const accountsOpen = ref(false)
 const enabling = ref(false)
 const busy = computed(() => Boolean(props.view.busy) || props.view.previewBusy ||
   props.view.confirming || props.view.cancelling || enabling.value || Boolean(props.view.syncProgress))
@@ -75,6 +77,10 @@ const home = computed<HomeContent>(() => {
   const tt = props.t
   const refresh = (): HomeAction => ({ kind: 'refresh', label: tt('nav.refresh'), icon: RefreshCw, primary: true })
   const viewPreview = (): HomeAction => ({ kind: 'sync', label: tt('actions.preview'), icon: Eye, primary: true })
+  const accounts = (primary = false): HomeAction => ({
+    kind: 'accounts', label: tt(primary ? 'catalog.choose' : 'catalog.title'), icon: UserRound, primary,
+  })
+  const reviewAccounts = () => state.catalog && !state.primary ? [accounts()] : []
   const recoveryPending = state.status === 'recovery' || state.backup.recovery !== 'none' || Boolean(state.backup.token)
 
   // Recovery outranks every other snapshot state; even conflicts expose only the read-only review.
@@ -98,7 +104,7 @@ const home = computed<HomeContent>(() => {
     return {
       art: 'conflict', title: tt('status.error'),
       hint: messageText(state.message, tt, { autoRetry }) || tt('hint.error'),
-      actions: [refresh()],
+      actions: [refresh(), ...reviewAccounts()],
     }
   }
 
@@ -107,7 +113,7 @@ const home = computed<HomeContent>(() => {
     if (state.mac) {
       return {
         art: 'conflict', title: tt('status.readonly'), hint: tt('hint.readonly'),
-        actions: [{ kind: 'enable', label: tt('actions.enableWrites'), icon: LockOpen, primary: true }],
+        actions: [{ kind: 'enable', label: tt('actions.enableWrites'), icon: LockOpen, primary: true }, ...reviewAccounts()],
       }
     }
     return { art: 'conflict', title: tt('status.readonly'), hint: tt('hint.readonly'), actions: [refresh()] }
@@ -132,7 +138,14 @@ const home = computed<HomeContent>(() => {
       return { art: 'conflict', title: tt('status.setup'), hint: setupIssue ? setupMessage : tt('hint.setup'), actions: [refresh()] }
     }
     if (setupIssue) {
-      return { art: 'conflict', title: tt('status.error'), hint: setupMessage, actions: [refresh()] }
+      return { art: 'conflict', title: tt('status.error'), hint: setupMessage, actions: [refresh(), ...reviewAccounts()] }
+    }
+    if (state.catalog) {
+      const available = state.catalog.accounts.some(a => a.selectable)
+      return {
+        art: 'setup', title: tt('catalog.choose'), hint: tt(available ? 'catalog.setup' : 'catalog.empty'),
+        actions: available ? [accounts(true)] : [accounts(), refresh()],
+      }
     }
     const hint = state.login.trim() ? tt('setup.bindHint') : tt('hint.setup')
     if (state.login.trim()) {
@@ -148,10 +161,11 @@ const home = computed<HomeContent>(() => {
     // Rust may report an untrusted target as waiting, paused or confirm; none may resume directly.
     const paused = state.paused || state.status === 'paused'
     const title = paused ? tt('status.paused') : state.status === 'waiting' ? tt('status.waiting') : tt('status.confirm')
+    const approval = tt(state.catalog && !state.trusts.length ? 'catalog.approval' : 'hint.pausedUntrusted')
     const hint = paused
       ? (state.provider === 'custom'
-        ? `${tt('hint.pausedUntrusted')}${props.language === 'en' ? ' ' : ''}${tt('scope.context')}`
-        : tt('hint.pausedUntrusted'))
+        ? `${approval}${props.language === 'en' ? ' ' : ''}${tt('scope.context')}`
+        : approval)
       : tt('hint.waiting')
     return { art: 'confirm', title, hint, actions: [viewPreview()] }
   }
@@ -239,6 +253,7 @@ function run(kind: ActionKind) {
     case 'pause': void props.session.pause(); break
     case 'resume': void props.session.resume(); break
     case 'bind': void props.session.previewBind(); break
+    case 'accounts': accountsOpen.value = true; break
     case 'enable': writeOpen.value = true; break
     case 'recover': props.session.openRecovery(); break
     case 'refresh': void props.session.refresh(); break
@@ -264,6 +279,7 @@ async function confirmWrites() {
 
 <template>
   <section class="home" :class="{ 'has-progress': syncRun }">
+    <AccountCatalog v-if="accountsOpen" :view="view" :session="session" :t="t" @close="accountsOpen = false" />
     <div class="home-inner page">
       <div class="status">
         <StatusArt :mode="home.art" />

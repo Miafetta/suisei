@@ -1116,34 +1116,47 @@ fn validate_provider(
 /// Read-only list of Codex provider records from CC Switch for exact trust-ID
 /// matching of saved targets. Malformed or unsafe rows are skipped silently.
 pub fn provider_records(cc_dir: &Path) -> Vec<ProviderRecord> {
+    provider_inventory(cc_dir).records
+}
+
+#[derive(Default)]
+pub(crate) struct ProviderInventory {
+    pub records: Vec<ProviderRecord>,
+    pub stored_accounts: Vec<SeenProfile>,
+    pub unavailable: Vec<(String, Option<String>)>,
+    pub readable: bool,
+}
+
+// An inactive or unsupported row may be displayed. It must never become a verified live route.
+pub(crate) fn provider_inventory(cc_dir: &Path) -> ProviderInventory {
     let Ok(cc) = existing_dir(cc_dir, "error.cc.missing") else {
-        return Vec::new();
+        return ProviderInventory::default();
     };
     let cc_path = cc.join("cc-switch.db");
     let Ok(meta) = fs::symlink_metadata(&cc_path) else {
-        return Vec::new();
+        return ProviderInventory::default();
     };
     if !meta.is_file() || crate::redirected(&meta) {
-        return Vec::new();
+        return ProviderInventory::default();
     }
     let Ok(cc_file) = fs::canonicalize(&cc_path) else {
-        return Vec::new();
+        return ProviderInventory::default();
     };
     if !cc_file.is_file() || cc_file.parent() != Some(cc.as_path()) {
-        return Vec::new();
+        return ProviderInventory::default();
     }
     let Ok(db) = open_database(&cc_file) else {
-        return Vec::new();
+        return ProviderInventory::default();
     };
     if !has_table(&db, "providers").unwrap_or(false) {
-        return Vec::new();
+        return ProviderInventory::default();
     }
     let Ok(columns) = table_columns(&db, "providers") else {
-        return Vec::new();
+        return ProviderInventory::default();
     };
     for needed in ["id", "app_type", "category", "settings_config"] {
         if !columns.iter().any(|column| column.as_str() == needed) {
-            return Vec::new();
+            return ProviderInventory::default();
         }
     }
     let name_expr = if columns.iter().any(|column| column.as_str() == "name") {
@@ -1160,72 +1173,120 @@ pub fn provider_records(cc_dir: &Path) -> Vec<ProviderRecord> {
         "SELECT id, category, settings_config, {name_expr}, {binding_expr} FROM providers WHERE app_type = 'codex'"
     );
     let Ok(mut stmt) = db.prepare(&sql) else {
-        return Vec::new();
+        return ProviderInventory::default();
     };
     let Ok(rows) = stmt.query_map([], |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, Option<String>>(1)?,
-            row.get::<_, String>(2)?,
+            row.get::<_, String>(2).unwrap_or_default(),
             row.get::<_, Option<String>>(3)?,
             row.get::<_, String>(4).ok(),
         ))
     }) else {
-        return Vec::new();
+        return ProviderInventory::default();
     };
-    let mut records = Vec::new();
-    for row in rows.flatten() {
-        let (provider_id, category, stored_json, raw_name, meta) = row;
+    let mut inventory = ProviderInventory {
+        readable: true,
+        ..Default::default()
+    };
+    for row in rows {
+        let Ok((provider_id, category, stored_json, raw_name, meta)) = row else {
+            inventory.readable = false;
+            continue;
+        };
         if provider_id.trim().is_empty() {
             continue;
         }
         let category = category.as_deref().unwrap_or("").trim();
         if category == "official" {
-            records.push(ProviderRecord {
+            let binding = inspect_meta(meta.as_deref(), true).ok();
+            if binding.as_ref().is_some_and(|auth| !auth.require_marker) {
+                if let Some(profile) = stored_profile(&stored_json) {
+                    inventory.stored_accounts.push(profile);
+                }
+            }
+            inventory.records.push(ProviderRecord {
                 provider: "openai".to_owned(),
                 provider_id,
                 provider_name: Some("OpenAI".to_owned()),
                 endpoint: OFFICIAL_ENDPOINT.to_owned(),
                 endpoint_display: String::new(),
-                managed_account_id: inspect_meta(meta.as_deref(), true)
-                    .ok()
-                    .and_then(|m| m.bound_account_id),
+                managed_account_id: binding.and_then(|m| m.bound_account_id),
             });
             continue;
         }
-        if !matches!(category, "" | "third_party" | "custom" | "cn_official") {
-            continue;
-        }
-        let Ok(stored_val) = serde_json::from_str::<Value>(&stored_json) else {
-            continue;
-        };
-        let Some(stored) = object(&stored_val) else {
-            continue;
-        };
-        let config_text = match stored.get("config") {
-            None | Some(Value::Null) => continue,
-            Some(Value::String(text)) => text,
-            Some(_) => continue,
-        };
-        let Ok(config) = config_text.parse::<Table>() else {
-            continue;
-        };
-        let Ok(endpoint) = stored_endpoint(&config) else {
+        let stored = serde_json::from_str::<Value>(&stored_json).ok();
+        let config = stored
+            .as_ref()
+            .and_then(|v| v.get("config"))
+            .and_then(Value::as_str)
+            .and_then(|t| t.parse::<Table>().ok());
+        let auth = stored.as_ref().and_then(|v| v.get("auth")).and_then(object);
+        let empty = Table::new();
+        let secrets = collect_provider_secrets(auth, config.as_ref().unwrap_or(&empty), None);
+        let name = sanitize_provider_name(raw_name.as_deref(), &secrets);
+        let endpoint = config.as_ref().and_then(|t| stored_endpoint(t).ok());
+        let Some(endpoint) =
+            endpoint.filter(|_| matches!(category, "" | "third_party" | "custom" | "cn_official"))
+        else {
+            inventory.unavailable.push((provider_id, name));
             continue;
         };
-        let stored_auth = stored.get("auth").and_then(object);
-        let secrets = collect_provider_secrets(stored_auth, &config, None);
         let endpoint_display = safe_endpoint_url(&endpoint, &secrets);
-        records.push(ProviderRecord {
+        inventory.records.push(ProviderRecord {
             provider: "custom".to_owned(),
             provider_id,
-            provider_name: sanitize_provider_name(raw_name.as_deref(), &secrets),
+            provider_name: name,
             endpoint,
             endpoint_display,
             managed_account_id: None,
         });
     }
-    records
+    inventory
+}
+
+// A display field can accidentally contain the credential stored beside it.
+fn safe_profile_text(text: &str, tokens: &Map<String, Value>) -> bool {
+    !contains_secret_pattern(text)
+        && [
+            "access_token",
+            "refresh_token",
+            "id_token",
+            "OPENAI_API_KEY",
+        ]
+        .iter()
+        .filter_map(|key| tokens.get(*key)?.as_str())
+        .map(str::trim)
+        .all(|secret| secret.is_empty() || !text.contains(secret))
+}
+
+// Some official rows store a standalone Codex auth snapshot rather than a managed binding.
+fn stored_profile(json: &str) -> Option<SeenProfile> {
+    let stored: Value = serde_json::from_str(json).ok()?;
+    let auth = stored.get("auth")?;
+    if auth
+        .get("auth_mode")
+        .is_some_and(|v| !v.is_null() && v.as_str() != Some("chatgpt"))
+        || auth.get("OPENAI_API_KEY").is_some_and(|v| !v.is_null())
+    {
+        return None;
+    }
+    let tokens = auth.get("tokens")?.as_object()?;
+    let (identity, claims, email) = validate_identity(
+        tokens.get("id_token")?.as_str()?,
+        tokens.get("account_id")?.as_str(),
+    )
+    .ok()?;
+    let email = email.filter(|text| safe_profile_text(text, tokens));
+    let name = display_name(&claims, email.as_deref())
+        .filter(|n| safe_profile_text(n, tokens))
+        .unwrap_or_default();
+    Some(SeenProfile {
+        identity,
+        name,
+        email: email.unwrap_or_default(),
+    })
 }
 
 fn decode_jwt_part(part: &str) -> Option<Vec<u8>> {
@@ -1444,14 +1505,15 @@ fn managed_profile(id: &str, record: &Value) -> Option<SeenProfile> {
             return None;
         }
     }
-    let email = claim_email.or(stored_email);
+    let tokens = record.as_object()?;
+    let email = claim_email
+        .or(stored_email)
+        .filter(|text| safe_profile_text(text, tokens));
     let name = display_name(&claims, email.as_deref())
-        .filter(|n| !contains_secret_pattern(n))
+        .filter(|n| safe_profile_text(n, tokens))
         .unwrap_or_default();
     let email = email.unwrap_or_default();
-    if name.is_empty() && email.is_empty() {
-        return None;
-    }
+    // Display fields are optional. The full user and workspace pair was checked above.
     Some(SeenProfile {
         identity,
         name,
@@ -1459,36 +1521,61 @@ fn managed_profile(id: &str, record: &Value) -> Option<SeenProfile> {
     })
 }
 
-/// Only metadata for explicitly bound Codex providers leaves this reader.
-pub(crate) fn managed_profiles(
-    device: &Path,
-    providers: &[ProviderRecord],
-) -> BTreeMap<String, SeenProfile> {
-    let mut profiles = BTreeMap::new();
-    let Ok(device) = existing_dir(device, "error.cc.missing") else {
-        return profiles;
-    };
-    let Ok(doc) = read_json(
-        &device.join(MANAGED_ACCOUNTS),
-        "error.cc.settingsUnavailable",
-    ) else {
-        return profiles;
-    };
-    if doc.get("version").and_then(Value::as_u64) != Some(2) {
-        return profiles;
-    }
-    let Some(accounts) = doc.get("accounts").and_then(object) else {
-        return profiles;
-    };
-    for id in providers
-        .iter()
-        .filter_map(|p| p.managed_account_id.as_ref())
+#[derive(Default)]
+pub(crate) struct ManagedDirectory {
+    pub verified: BTreeMap<String, SeenProfile>,
+    // These rows cannot flow into a binding, a trust lookup or the persistent profile cache.
+    pub pending: BTreeMap<String, String>,
+}
+
+fn pending_email(id: &str, row: &Value) -> Option<String> {
+    // A locally named entry can predate the first ID token. Do not show a hint on
+    // contradictory evidence or treat the email as a stable account identifier.
+    if row.get("account_id")?.as_str()? != id
+        || row
+            .get("id_token")
+            .is_some_and(|v| !v.is_null() && v.as_str() != Some(""))
     {
-        if let Some(profile) = accounts.get(id).and_then(|row| managed_profile(id, row)) {
-            profiles.insert(id.clone(), profile);
+        return None;
+    }
+    let email = display_email(row.get("email")?.as_str()?)?;
+    safe_profile_text(&email, row.as_object()?).then_some(email)
+}
+
+pub(crate) fn managed_directory(device: &Path) -> Result<ManagedDirectory> {
+    let device = existing_dir(device, "error.cc.missing")?;
+    let path = device.join(MANAGED_ACCOUNTS);
+    if !path
+        .try_exists()
+        .map_err(|_| invalid("error.cc.settingsUnavailable"))?
+    {
+        return Ok(ManagedDirectory::default());
+    }
+    let doc = read_json(&path, "error.cc.settingsUnavailable")?;
+    ensure!(
+        doc.get("version").and_then(Value::as_u64) == Some(2),
+        "error.cc.settingsUnavailable"
+    );
+    let accounts = doc
+        .get("accounts")
+        .and_then(object)
+        .ok_or_else(|| invalid("error.cc.settingsUnavailable"))?;
+    let mut directory = ManagedDirectory::default();
+    for (id, row) in accounts {
+        let valid = !id.trim().is_empty()
+            && id.len() <= MAX_BOUND_ACCOUNT_ID
+            && !id.chars().any(char::is_control);
+        if let Some(profile) = valid.then(|| managed_profile(id, row)).flatten() {
+            directory.verified.insert(id.clone(), profile);
+        } else {
+            let hint = valid
+                .then(|| pending_email(id, row))
+                .flatten()
+                .unwrap_or_default();
+            directory.pending.insert(id.clone(), hint);
         }
     }
-    profiles
+    Ok(directory)
 }
 
 fn validate_marker(
@@ -1650,9 +1737,11 @@ fn read_identity(
             require_marker,
             bound_account_id,
         )?;
+        let tokens = tokens.ok_or_else(|| invalid("error.auth.identity"))?;
+        let email = email.filter(|text| safe_profile_text(text, tokens));
         Ok(LoginInfo {
             identity: Some(identity),
-            name: display_name(&claims, email.as_deref()),
+            name: display_name(&claims, email.as_deref()).filter(|n| safe_profile_text(n, tokens)),
             email,
             managed_account_id,
         })
@@ -1665,20 +1754,21 @@ fn read_identity(
     }
 }
 
-/// Discover and validate a verified direct Codex provider for this device.
-///
-/// Explicit overrides take precedence over configured and default locations.
-/// Without an explicit override, a configured Codex directory and CODEX_HOME
-/// must agree when both are present. SQLite directory precedence is top-level
-/// `sqlite_home`, CODEX_SQLITE_HOME, then the Codex root. Missing files are
-/// never created.
-fn detect_with_env(
+struct Locations {
+    paths: Paths,
+    device: PathBuf,
+    cc_file: PathBuf,
+    settings: Value,
+    config: Table,
+}
+
+fn locations(
     user_home: &Path,
     codex_override: Option<&Path>,
     cc_override: Option<&Path>,
     codex_env: Option<&Path>,
     sqlite_env: Option<&Path>,
-) -> Result<Environment> {
+) -> Result<Locations> {
     ensure!(user_home.is_absolute(), "error.directory.invalid");
     let user_home = existing_dir(user_home, "error.directory.missing")?;
     let device = existing_dir(&user_home.join(".cc-switch"), "error.cc.missing")?;
@@ -1732,15 +1822,6 @@ fn detect_with_env(
     let config: Table = config_text
         .parse()
         .map_err(|_| invalid("error.config.invalid"))?;
-    let direct_state = validate_live_state(&device)?;
-    let db = open_database(&cc_file)?;
-    let proxy_disabled = validate_db_routing(&db)?;
-    let provider = validate_provider(&db, settings, &config, direct_state && proxy_disabled)?;
-    let endpoint = validate_direct_config(&config, provider.official)?;
-    if let Some(stored) = provider.stored_endpoint {
-        ensure!(stored == endpoint, "error.endpoint.providerMismatch");
-    }
-    let login = read_identity(&home, &device, provider.official, &provider.meta_auth)?;
     let sqlite = match (config.get("sqlite_home"), sqlite_env) {
         (None, Some(path)) => {
             let raw = path.to_string_lossy();
@@ -1764,8 +1845,70 @@ fn detect_with_env(
             existing_dir(&path, "error.directory.sqliteInvalid")?
         }
     };
-    Ok(Environment {
+    Ok(Locations {
         paths: Paths { home, sqlite, cc },
+        device,
+        cc_file,
+        settings: settings_value,
+        config,
+    })
+}
+
+// Resolve the preference scope without treating a saved account as a live sign-in.
+pub(crate) fn preference_paths(
+    home: &Path,
+    codex: Option<&Path>,
+    cc: Option<&Path>,
+) -> Result<Paths> {
+    locations(
+        home,
+        codex,
+        cc,
+        env_path("CODEX_HOME").as_deref(),
+        env_path("CODEX_SQLITE_HOME").as_deref(),
+    )
+    .map(|l| l.paths)
+}
+
+/// Discover and validate a verified direct Codex provider for this device.
+///
+/// Explicit overrides take precedence over configured and default locations.
+/// Without an explicit override, a configured Codex directory and CODEX_HOME
+/// must agree when both are present. SQLite directory precedence is top-level
+/// `sqlite_home`, CODEX_SQLITE_HOME, then the Codex root. Missing files are
+/// never created.
+fn detect_with_env(
+    user_home: &Path,
+    codex_override: Option<&Path>,
+    cc_override: Option<&Path>,
+    codex_env: Option<&Path>,
+    sqlite_env: Option<&Path>,
+) -> Result<Environment> {
+    let Locations {
+        paths,
+        device,
+        cc_file,
+        settings,
+        config,
+    } = locations(
+        user_home,
+        codex_override,
+        cc_override,
+        codex_env,
+        sqlite_env,
+    )?;
+    let settings = object(&settings).ok_or_else(|| invalid("error.cc.settingsUnavailable"))?;
+    let direct_state = validate_live_state(&device)?;
+    let db = open_database(&cc_file)?;
+    let proxy_disabled = validate_db_routing(&db)?;
+    let provider = validate_provider(&db, settings, &config, direct_state && proxy_disabled)?;
+    let endpoint = validate_direct_config(&config, provider.official)?;
+    if let Some(stored) = provider.stored_endpoint {
+        ensure!(stored == endpoint, "error.endpoint.providerMismatch");
+    }
+    let login = read_identity(&paths.home, &device, provider.official, &provider.meta_auth)?;
+    Ok(Environment {
+        paths,
         provider: if provider.official {
             "openai"
         } else {

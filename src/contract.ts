@@ -4,14 +4,39 @@ export type ResolvedLanguage = 'zh' | 'en'
 export type Rule = 'follow' | 'fixed'
 export type PreviewKind = 'sync' | 'bind' | 'rule' | 'repair' | 'retention' | 'recovery' | 'deleteBackup' | 'paths'
 export type RecoveryKind = 'none' | 'before' | 'after' | 'mixed' | 'conflict'
-export type Notice = PreviewKind | 'writes' | 'revoked'
+export type Notice = PreviewKind | 'writes' | 'revoked' | 'primary'
 export type ViewMode = 'connecting' | 'offline' | 'failed' | 'ready'
 export type RetentionValue = 0 | 7 | 30 | 90
 export const retentionCounts = [0, 1, 3, 5, 10, 20, 50, 100]
 export type ControlAction = 'status' | 'refresh' | 'pause' | 'resume' | 'preview' | 'previewBind' |
   'previewRule' | 'confirm' | 'cancel' | 'sessions' | 'cancelScan' | 'previewRepair' | 'repair' | 'revoke' | 'recover' |
   'previewRetention' | 'previewRetentionCount' | 'retention' | 'previewDeleteBackup' | 'deleteBackup' | 'revealBackup' |
-  'language' | 'enableWrites' | 'autostart' | 'pickHome' | 'pickCc' | 'resetPaths' | 'confirmPaths'
+  'language' | 'enableWrites' | 'autostart' | 'pickHome' | 'pickCc' | 'resetPaths' | 'confirmPaths' |
+  'selectPrimary' | 'orderTrusts'
+
+export interface AccountChoice {
+  key: string
+  label: string
+  name: string
+  email: string
+  current: boolean
+  primary: boolean
+  trusted: boolean
+  selectable: boolean
+}
+export interface ApiChoice {
+  key: string
+  name: string
+  endpoint: string
+  current: boolean
+  trusted: boolean
+  available: boolean
+}
+export interface Catalog {
+  accounts: AccountChoice[]
+  providers: ApiChoice[]
+  incomplete: boolean
+}
 
 export interface SessionEntry {
   id: string
@@ -88,6 +113,7 @@ export interface WireSnapshot {
   login: string
   active: string
   profiles: Profile[]
+  catalog?: Catalog
   provider: '' | 'openai' | 'custom'
   providerName: string
   endpoint: string
@@ -201,9 +227,25 @@ const isProfileList = (value: unknown, ids: readonly string[]): value is Profile
   Array.isArray(value) &&
   value.every(item => isRecord(item) && isText(item.id) && isText(item.name) && isText(item.email) && ids.includes(item.id))
 
+function isCatalog(value: unknown): value is Catalog {
+  if (!isRecord(value) || !isFlag(value.incomplete) || !Array.isArray(value.accounts) || !Array.isArray(value.providers)) return false
+  const seen = new Set<string>()
+  const valid = (row: unknown): row is Record<string, unknown> => {
+    if (!isRecord(row) || !isText(row.key) || !/^[a-zA-Z0-9_-]{43}$/.test(row.key) || seen.has(row.key)) return false
+    seen.add(row.key)
+    return isText(row.name) && isFlag(row.current) && isFlag(row.trusted)
+  }
+  return value.accounts.every(row => valid(row) && isText(row.label) && isText(row.email) &&
+    isFlag(row.primary) && isFlag(row.selectable) && (!row.selectable || Boolean(row.label))) &&
+    value.providers.every(row => valid(row) && isText(row.endpoint) && isFlag(row.available)) &&
+    value.accounts.filter(row => row.primary).length <= 1 &&
+    [...value.accounts, ...value.providers].filter(row => row.current).length <= 1
+}
+
 /** TypeScript types disappear at runtime: validate both cached results and pushed events. */
 export function isSnapshot(value: unknown): value is WireSnapshot {
   if (!isRecord(value) || !isRecord(value.backup) || !isTrustList(value.trusts)) return false
+  if (value.catalog !== undefined && !isCatalog(value.catalog)) return false
   const b = value.backup
   const paths = value.pathChange
   if (paths !== undefined && (!isRecord(paths) || !isText(paths.home) || !isText(paths.cc) ||

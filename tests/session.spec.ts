@@ -492,6 +492,7 @@ it.describe('bilingual copy, error mappings and formatting', () => {
       'src-tauri/src/storage.rs',
       'src-tauri/src/service.rs',
       'src-tauri/src/service/state.rs',
+      'src-tauri/src/service/directory.rs',
       'src-tauri/src/service/candidates.rs',
       'src-tauri/src/desktop.rs',
     ]

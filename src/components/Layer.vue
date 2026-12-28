@@ -34,7 +34,8 @@ onBeforeUnmount(() => {
         <span class="dialog-symbol" aria-hidden="true"><component :is="icon" /></span>
         <h2>{{ title }}</h2>
         <p v-if="subtitle" class="sub">{{ subtitle }}</p>
-        <button v-if="!$slots.footer" class="icon" :aria-label="closeLabel" :disabled="locked" @click="requestClose">
+        <slot name="tools" />
+        <button v-if="!$slots.footer && !$slots.tools" class="icon" :aria-label="closeLabel" :disabled="locked" @click="requestClose">
           <X class="ico" aria-hidden="true" />
         </button>
       </header>

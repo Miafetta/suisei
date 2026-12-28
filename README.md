@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Miafetta/suisei/releases"><img src="https://img.shields.io/badge/Version-0.1.0-2762a8" alt="源码版本 0.1.0"></a>
+  <a href="https://github.com/Miafetta/suisei/releases"><img src="https://img.shields.io/badge/Version-0.1.1-2762a8" alt="源码版本 0.1.1"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Windows-x64-0078D4?logo=windows" alt="Windows x64">
   <img src="https://img.shields.io/badge/macOS-ARM64-222222?logo=apple" alt="macOS ARM64">
@@ -24,9 +24,11 @@
 ## 功能
 
 - **会话迁移**覆盖本机所有项目。未归档会话统一跟随当前账号，不支持逐条选择。
+- **账号与 API 服务商**自动列出 CC Switch 中的 Codex 账号和服务商。你可以直接选择主账号，查看当前使用的配置和信任状态。
 - **已归档会话**默认保留在主账号下，也可以随未归档会话一起迁移。
 - **迁移预览**显示目标账号、工作区、API 地址和受影响的会话数量。
 - **自动同步**仅对已信任的目标生效。切回这些目标时无需再次确认，可随时暂停同步或撤销信任。
+- **自定义排序**支持在「设置」的「已信任的同步目标」中拖动排序。重启后保留顺序。
 - **本地备份**在更新会话前自动创建。你可以查看同步记录、管理备份，并在操作中断后检查恢复选项。
 
 ## 迁移示例
@@ -55,8 +57,11 @@
 > Suisei 在 macOS 上默认以只读模式启动。首次绑定前，请在「同步概览」中选择「允许修改数据…」。
 
 1. 单独备份本机会话，停用其他会话同步工具，并在 CC Switch 中关闭「统一 Codex 会话历史」。
-2. 在 CC Switch 中选择 OpenAI 直连，登录要绑定的主账号。
-3. 在 Suisei 的「同步概览」中点击「预览同步设置」。核对主账号、归档规则和迁移范围后，点击「绑定并开启自动同步」。
+2. 在 CC Switch 中添加 Codex 账号，选择你要使用的直连配置。
+3. 在 Suisei 的「同步概览」中点击「选择主账号」，核对账号和工作区后点击「设为主账号」。这一步只保存主账号，当前登录不变，自动同步保持暂停。
+4. 点击「查看同步目标」，核对当前账号或 API 服务商、归档规则和迁移范围。确认后点击「信任并同步」。没有待迁移会话时，按钮显示「信任并开启自动同步」。
+
+要更换主账号，请打开「设置」中的「账号与 API 服务商」。只有身份可核对的 Codex 账号可设为主账号。更换后请回到概览核对同步目标。
 
 ### 日常切换
 

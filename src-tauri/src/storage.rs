@@ -21,29 +21,6 @@ const LEGACY_FORMAT: &str = "codex-provider-sync/1";
 const LOCK_DIR: &str = "thread-writer-locks";
 const LOCK_FILE: &str = ".coordination.lock";
 
-/// 仅测试构建可用的强退探针：在指定持久化边界调用 `process::exit`，不运行回滚。
-#[cfg(test)]
-pub(crate) mod test_crash {
-    use std::sync::atomic::{AtomicU8, Ordering};
-
-    pub const FIRST_REPLACED: u8 = 1;
-    pub const ALL_REPLACED: u8 = 2;
-    pub const BEFORE_COMMIT: u8 = 3;
-    pub const AFTER_COMMIT: u8 = 4;
-    pub const BEFORE_MARKED: u8 = 5;
-    pub const CODE: i32 = 86;
-    static POINT: AtomicU8 = AtomicU8::new(0);
-
-    pub fn at(point: u8) {
-        POINT.store(point, Ordering::SeqCst);
-    }
-    pub fn hit(point: u8) {
-        if POINT.load(Ordering::SeqCst) == point {
-            std::process::exit(CODE);
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupEntry {
     /// 备份目录 ID，仅供 UI 回传定位。
@@ -1975,4 +1952,27 @@ pub(crate) fn remove_completed(store: Store<'_>, id: &str) -> Result<()> {
     let keep = newest_intact(&ctx, &completed).ok_or_else(|| anyhow!("backup_corrupt"))?;
     ensure!(keep != id, "backup_protected");
     delete_backup(&ctx, id, found.2)
+}
+
+/// 仅测试构建可用的强退探针：在指定持久化边界调用 `process::exit`，不运行回滚。
+#[cfg(test)]
+pub(crate) mod test_crash {
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    pub const FIRST_REPLACED: u8 = 1;
+    pub const ALL_REPLACED: u8 = 2;
+    pub const BEFORE_COMMIT: u8 = 3;
+    pub const AFTER_COMMIT: u8 = 4;
+    pub const BEFORE_MARKED: u8 = 5;
+    pub const CODE: i32 = 86;
+    static POINT: AtomicU8 = AtomicU8::new(0);
+
+    pub fn at(point: u8) {
+        POINT.store(point, Ordering::SeqCst);
+    }
+    pub fn hit(point: u8) {
+        if POINT.load(Ordering::SeqCst) == point {
+            std::process::exit(CODE);
+        }
+    }
 }

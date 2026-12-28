@@ -180,7 +180,7 @@ const props = defineProps<{
   detailed?: boolean
 }>()
 const currentLabel = computed(() => props.t('settings.trusts.current'))
-const workspaceText = computed(() => (props.detailed || props.item.needsWorkspace) && props.item.workspace ? `${props.t('identity.workspace')} ${props.item.workspace}` : '')
+const showWorkspace = computed(() => (props.detailed || props.item.needsWorkspace) && props.item.workspace)
 </script>
 
 <template>
@@ -195,7 +195,7 @@ const workspaceText = computed(() => (props.detailed || props.item.needsWorkspac
     <small v-if="item.endpoint && item.endpoint.includes('•••')" class="trust-url trust-redacted">{{ t('routes.endpointRedacted') }}</small>
     <small v-else-if="!item.endpoint && item.endpointNote" class="trust-url trust-note">{{ item.endpointNote }}</small>
     <small v-if="item.account && (item.provider !== 'custom' || item.needsOwner || detailed)" class="trust-account">
-      <template v-if="item.provider === 'custom'">{{ t('settings.trusts.owner') }} · </template>{{ item.account }}<template v-if="workspaceText"> · <span class="account-workspace">{{ workspaceText }}</span></template>
+      <template v-if="item.provider === 'custom'">{{ t('settings.trusts.owner') }} · </template>{{ item.account }}<template v-if="showWorkspace"> · {{ t('identity.workspace') }} <span class="account-workspace">{{ item.workspace }}</span></template>
     </small>
     <small v-if="(item.needsRule || detailed) && item.archive" class="trust-archive">{{ item.archive }}</small>
   </span>

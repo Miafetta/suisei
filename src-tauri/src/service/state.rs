@@ -14,8 +14,12 @@ const FORMAT: &str = "suisei/settings";
 const MAX_SETTINGS: u64 = 1024 * 1024;
 
 pub fn sha(parts: &[&[u8]]) -> String {
+    scoped_sha(b"Suisei/v2", parts)
+}
+
+pub(super) fn scoped_sha(domain: &[u8], parts: &[&[u8]]) -> String {
     let mut h = Sha256::new();
-    h.update(b"Suisei/v2");
+    h.update(domain);
     for part in parts {
         h.update([0]);
         h.update(part);
@@ -204,7 +208,12 @@ pub fn desktop_root(current: &Path) -> Result<(PathBuf, Vec<File>)> {
     Ok((if old { legacy } else { current.to_owned() }, locks))
 }
 
-pub fn load(dir: &Path) -> Result<(Settings, bool)> {
+#[cfg(test)]
+fn load(dir: &Path) -> Result<(Settings, bool)> {
+    load_with_home(dir, None)
+}
+
+pub(super) fn load_with_home(dir: &Path, home: Option<&Path>) -> Result<(Settings, bool)> {
     let path = settings_path(dir);
     let Some(meta) = metadata(&path)? else {
         return Ok((Settings::default(), false));
@@ -225,12 +234,17 @@ pub fn load(dir: &Path) -> Result<(Settings, bool)> {
     settings.validate()?;
     if upgrade {
         crate::storage::preflight_upgrade(dir).map_err(|_| anyhow::anyhow!("backup_invalid"))?;
+        let retained = home.and_then(|root| super::directory::legacy_primary(root, &settings));
         ensure!(
             fs::read(&path).is_ok_and(|current| current == bytes),
             "settings_invalid"
         );
         // Legacy trust digests cannot be re-derived from display labels. Require a fresh preview.
         settings.reset_context();
+        if let Some((identity, scope)) = retained {
+            settings.primary = Some(identity);
+            settings.directory_scope = Some(scope);
+        }
         settings.mac_writes = false;
         settings.autostart = false;
         save(dir, &settings)?;

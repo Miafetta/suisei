@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { Archive, ChevronRight, FolderOpen, Languages, Monitor, RotateCcw, Shield, ShieldOff, Sun, User } from 'lucide-vue-next'
+import { Archive, ArrowUpDown, ChevronRight, FolderOpen, Languages, Monitor, RotateCcw, Shield, ShieldOff, Sun, User, X } from 'lucide-vue-next'
 import ChoiceMenu from './ChoiceMenu.vue'
+import AccountCatalog from './AccountCatalog.vue'
+import TrustOrder from './TrustOrder.vue'
 import ProviderIcon from './ProviderIcon.vue'
 import RowMenu from './RowMenu.vue'
 import TrustedTarget, { trustedTargets } from './TrustedTarget.vue'
@@ -35,6 +37,27 @@ const differentLogin = computed(() => Boolean(state.value.primary && state.value
   state.value.login !== state.value.primary && state.value.provider === 'openai')
 const canRebind = computed(() => allowed.value && differentLogin.value)
 const targets = computed(() => trustedTargets(state.value, props.t))
+const orderStart = ref<HTMLButtonElement>()
+const originalOrder = ref<string[] | null>(null)
+const draftOrder = ref<string[]>([])
+const orderBlocked = computed(() => changesBlocked.value || state.value.backup.recovery !== 'none')
+const staleOrder = computed(() => originalOrder.value && (originalOrder.value.length !== targets.value.length ||
+  originalOrder.value.some((id, index) => id !== targets.value[index].id)))
+const orderChanged = computed(() => originalOrder.value?.some((id, index) => id !== draftOrder.value[index]))
+function startOrder() {
+  if (orderBlocked.value) return
+  originalOrder.value = targets.value.map(item => item.id)
+  draftOrder.value = originalOrder.value.slice()
+}
+function endOrder() {
+  originalOrder.value = null
+  draftOrder.value = []
+  nextTick(() => orderStart.value?.focus({preventScroll:true}))
+}
+async function applyOrder() {
+  if (originalOrder.value && !orderBlocked.value && !staleOrder.value && orderChanged.value &&
+    await props.session.orderTrusts(originalOrder.value, draftOrder.value)) endOrder()
+}
 const revokeTarget = computed(() => targets.value.find(item => item.id === revokeId.value))
 const ruleOptions = computed(() => [
   { value: 'fixed', label: props.t('settings.rule.fixedTitle') },
@@ -159,16 +182,16 @@ watch(() => props.view.preview, preview => {
 <template>
   <h2>{{ t('settings.sync') }}</h2>
   <div class="panel">
-    <template v-if="state.primary">
+    <template v-if="state.primary || state.catalog">
       <button type="button" class="row" :disabled="busy" @click="openAccount">
         <User class="ico" aria-hidden="true" />
         <span class="grow">
-          <b>{{ t('settings.account.primary') }}</b>
-          <small class="account-text">{{ primaryText }}</small>
+          <b>{{ t(state.catalog ? 'catalog.title' : 'settings.account.primary') }}</b>
+          <small class="account-text"><template v-if="state.catalog && state.primary">{{ t('settings.account.primary') }}　</template>{{ primaryText }}</small>
         </span>
         <ChevronRight class="ico sm chev" aria-hidden="true" />
       </button>
-      <div class="row">
+      <div v-if="state.primary" class="row">
         <Archive class="ico" aria-hidden="true" />
         <span class="grow">
           <b>{{ t('routes.archive') }}</b>
@@ -229,9 +252,10 @@ watch(() => props.view.preview, preview => {
     </button>
   </div>
 
+  <AccountCatalog v-if="dialog === 'account' && state.catalog" :view="view" :session="session" :t="t" @close="closeDialog" />
   <Transition name="layer">
     <Layer
-      v-if="dialog === 'account'"
+      v-if="dialog === 'account' && !state.catalog"
       key="account"
       :icon="User"
       :subtitle="accountHint"
@@ -269,14 +293,31 @@ watch(() => props.view.preview, preview => {
       ref="trustList"
       key="trusts"
       :icon="Shield"
-      :subtitle="t(working ? 'settings.changesBlocked' : 'settings.trusts.desc')"
+      :subtitle="t(working ? 'settings.changesBlocked' : originalOrder ? 'sort.hint' : 'settings.trusts.desc')"
       :title="t('settings.trusts.title')"
       :close-label="t('nav.close')"
       :locked="busy"
-      @close="closeDialog"
+      @close="originalOrder ? endOrder() : closeDialog()"
     >
+      <template #tools>
+        <template v-if="originalOrder">
+          <button type="button" class="order-tool cancel" :disabled="busy" @click="endOrder">{{ t('preview.cancel') }}</button>
+          <button type="button" class="action primary order-tool finish" :disabled="orderBlocked || !!staleOrder || !orderChanged" @click="applyOrder">{{ t('sort.finish') }}</button>
+        </template>
+        <template v-else>
+          <button v-if="targets.length > 1" ref="orderStart" type="button" class="order-tool start" :disabled="orderBlocked" @click="startOrder">
+            <ArrowUpDown class="ico sm" aria-hidden="true" />{{ t('sort.start') }}
+          </button>
+          <button class="icon" type="button" :aria-label="t('nav.close')" :disabled="busy" @click="closeDialog"><X class="ico" aria-hidden="true" /></button>
+        </template>
+      </template>
       <p v-if="view.error" class="alert" role="alert">{{ view.error }}</p>
-      <div v-if="state.trusts.length" class="panel flat-list">
+      <template v-if="originalOrder">
+        <p v-if="staleOrder" class="alert" role="alert">{{ t('sort.changed') }}</p>
+        <TrustOrder v-model="draftOrder" :items="targets" :t="t" :disabled="orderBlocked || !!staleOrder" />
+        <p class="sub">{{ t('sort.note') }}</p>
+      </template>
+      <div v-else-if="state.trusts.length" class="panel flat-list">
         <div
           v-for="item in targets"
           :key="item.id"
@@ -299,9 +340,11 @@ watch(() => props.view.preview, preview => {
         </div>
       </div>
       <p v-else class="sub">{{ t('settings.trusts.empty') }}</p>
-      <p v-if="missingProfiles" class="sub">{{ t('identity.checkAccounts') }}</p>
-      <p class="sub">{{ t('settings.trusts.scopeDetail') }}</p>
-      <p v-if="targets.some(item => item.provider === 'custom')" class="sub">{{ t('preview.apiKeyNote') }}</p>
+      <template v-if="!originalOrder">
+        <p v-if="missingProfiles" class="sub">{{ t('identity.checkAccounts') }}</p>
+        <p class="sub">{{ t('settings.trusts.scopeDetail') }}</p>
+        <p v-if="targets.some(item => item.provider === 'custom')" class="sub">{{ t('preview.apiKeyNote') }}</p>
+      </template>
     </Layer>
 
     <Layer
@@ -362,6 +405,18 @@ watch(() => props.view.preview, preview => {
 </template>
 
 <style scoped>
+.order-tool {position:absolute;left:14px;top:13px;padding:5px 10px;min-height:32px;font-size:13px;font-weight:500;line-height:1.4;border-radius:9px;gap:6px}
+.order-tool.start {color:var(--body);background:var(--shade)}
+.order-tool.start:hover:not(:disabled) {background:var(--hover)}
+.order-tool.finish {left:auto;right:14px}
+@media(max-height:560px) {
+  .order-tool {top:7px;left:9px}
+  .order-tool.finish {left:auto;right:9px}
+  :global(.dialog-head:has(.order-tool) h2) {padding-inline:48px}
+}
+@media(max-width:455px) and (max-height:560px) {
+  :global(.dialog-head:has(.order-tool) h2) {padding-inline:0;margin-top:34px}
+}
 .trust-row { align-items: center; gap: 12px; }
 .trust-icon { display: grid; place-items: center; width: 22px; height: 22px; flex: none; color: var(--body); }
 .trust-revoke-target { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: 13px; background: var(--shade); }

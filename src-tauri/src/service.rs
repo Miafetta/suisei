@@ -2,6 +2,8 @@
 //! 写入后核对恢复标记。账号标识与错误不含原始账户、有效端点参数或令牌细节；
 //! 本机展示资料只用于辨认账号，不能用于判定信任或决定写入目标。
 mod candidates;
+mod directory;
+pub use directory::{AccountChoice, ApiChoice, Catalog};
 mod state;
 
 use crate::environment::SeenProfile;
@@ -252,6 +254,8 @@ pub struct Snapshot {
     pub login: String,
     pub active: String,
     pub profiles: Vec<Profile>,
+    #[serde(default)]
+    pub catalog: Catalog,
     pub provider: String,
     pub provider_name: String,
     pub endpoint: String,
@@ -595,7 +599,10 @@ struct ProviderDbStamp {
 }
 
 fn file_stamp(path: &Path) -> Option<(u64, u128)> {
-    let meta = fs::metadata(path).ok()?;
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || crate::redirected(&meta) {
+        return None;
+    }
     let modified = meta
         .modified()
         .ok()
@@ -605,6 +612,10 @@ fn file_stamp(path: &Path) -> Option<(u64, u128)> {
 }
 
 fn provider_db_stamp(cc_dir: &Path) -> Option<ProviderDbStamp> {
+    let dir = fs::symlink_metadata(cc_dir).ok()?;
+    if !dir.is_dir() || crate::redirected(&dir) {
+        return None;
+    }
     let db_path = cc_dir.join("cc-switch.db");
     let (db_len, db_mtime) = file_stamp(&db_path)?;
     let mut header = [0u8; 28];
@@ -776,7 +787,9 @@ pub struct Service {
     preview_prior: Option<(Option<Observed>, Counts)>,
     observed: Option<Observed>,
     last_env: Option<Environment>,
-    known_providers: Vec<environment::ProviderRecord>,
+    inventory: environment::ProviderInventory,
+    managed: environment::ManagedDirectory,
+    managed_error: bool,
     known_providers_stamp: Option<ProviderDbStamp>,
     managed_stamp: Option<(u64, u128)>,
     seen_profiles: ProfileCache,
@@ -824,7 +837,7 @@ impl Service {
         };
         let app_dir =
             fs::canonicalize(&app_dir).map_err(|_| anyhow!("app_directory_unavailable"))?;
-        let (mut settings, upgraded) = state::load(&app_dir)?;
+        let (mut settings, upgraded) = state::load_with_home(&app_dir, Some(&user_home))?;
         // Old titles embedded unchecked hostnames. Keep trust IDs and account
         // references, but never forward or re-save that host or a free-form title.
         for item in &mut settings.trusts {
@@ -851,7 +864,9 @@ impl Service {
             preview_prior: None,
             observed: None,
             last_env: None,
-            known_providers: Vec::new(),
+            inventory: Default::default(),
+            managed: Default::default(),
+            managed_error: false,
             known_providers_stamp: None,
             managed_stamp: None,
             seen_profiles: ProfileCache::default(),
@@ -874,6 +889,7 @@ impl Service {
             scan_cancelled: None,
         };
         service.sync_snapshot();
+        service.refresh_catalog(true);
         Ok((service, upgraded))
     }
 
@@ -941,6 +957,11 @@ impl Service {
         value: &str,
         progress: &dyn Fn(usize, usize),
     ) -> Result<Snapshot> {
+        // Presentation-only reordering must not clear errors, refresh routing or alter a running plan.
+        if action == "orderTrusts" {
+            self.order_trusts(value)?;
+            return Ok(self.snapshot.clone());
+        }
         if action != "status" {
             self.error = None;
             self.last_retention_deleted = None;
@@ -950,11 +971,10 @@ impl Service {
             self.error = Some(code.clone());
             let _ = self.poll_backup();
             self.sync_snapshot();
+            self.refresh_catalog(true);
             return Err(anyhow!(code));
         }
-        if matches!(action, "refresh" | "confirm") {
-            self.refresh_managed_profiles(true);
-        }
+        self.refresh_catalog(matches!(action, "refresh" | "confirm" | "selectPrimary"));
         Ok(self.snapshot.clone())
     }
 
@@ -971,7 +991,7 @@ impl Service {
             progress(processed, total);
         };
         self.tick_once(&report);
-        self.refresh_managed_profiles(false);
+        self.refresh_catalog(false);
         (reported.get() || self.snapshot != before).then(|| self.snapshot.clone())
     }
 
@@ -1037,6 +1057,7 @@ impl Service {
                 ensure!(!value.is_empty(), "token_required");
                 self.repair_cmd(value, progress)
             }
+            "selectPrimary" => self.select_primary(value),
             "revoke" => {
                 ensure!(!value.is_empty(), "invalid_request");
                 self.revoke_cmd(value)
@@ -1303,22 +1324,16 @@ impl Service {
 
     fn refresh_known_providers(&mut self, cc_dir: &Path) {
         let stamp = provider_db_stamp(cc_dir);
-        if stamp.is_some()
-            && self.known_providers_stamp == stamp
-            && !self.known_providers.is_empty()
-        {
+        if stamp.is_some() && self.known_providers_stamp == stamp && self.inventory.readable {
             return;
         }
-        let providers = environment::provider_records(cc_dir);
-        if self.known_providers != providers {
-            self.managed_stamp = None;
-            self.known_providers = providers;
-        }
+        self.inventory = environment::provider_inventory(cc_dir);
+        self.managed_stamp = None;
         self.known_providers_stamp = stamp;
     }
 
     // Display-only changes must never enter input_mark or trigger a sync.
-    fn refresh_managed_profiles(&mut self, force: bool) {
+    fn update_trusted_profiles(&mut self) {
         let Some(env) = &self.last_env else {
             return;
         };
@@ -1327,19 +1342,11 @@ impl Service {
             || self.settings.trusts.is_empty()
             || self.paths.as_ref() != Some(&env.paths)
             || !self
-                .known_providers
+                .inventory
+                .records
                 .iter()
                 .any(|p| p.managed_account_id.is_some())
         {
-            return;
-        }
-        let device = self.user_home.join(".cc-switch");
-        let stamp = file_stamp(&device.join(environment::MANAGED_ACCOUNTS));
-        if !force && stamp == self.managed_stamp {
-            return;
-        }
-        self.managed_stamp = stamp;
-        if stamp.is_none() {
             return;
         }
         let Ok(paths) = CanonicalPaths::from_paths(&env.paths) else {
@@ -1349,7 +1356,13 @@ impl Service {
             return;
         }
 
-        let profiles = environment::managed_profiles(&device, &self.known_providers);
+        let profiles: BTreeMap<_, _> = self
+            .inventory
+            .records
+            .iter()
+            .filter_map(|p| p.managed_account_id.as_ref())
+            .filter_map(|id| Some((id.clone(), self.managed.verified.get(id)?.clone())))
+            .collect();
         if profiles.is_empty() {
             return;
         }
@@ -1386,7 +1399,7 @@ impl Service {
                 follow_archived: rule == "follow",
                 provider: kind,
             };
-            if !self.known_providers.iter().any(|p| {
+            if !self.inventory.records.iter().any(|p| {
                 p.provider == target.provider
                     && (p.provider == "custom" || p.managed_account_id.as_ref() == Some(id))
                     && trust_id_with_canonical(
@@ -1406,6 +1419,9 @@ impl Service {
                     SeenProfile::from_env(env, std::slice::from_ref(profile)).unwrap_or(candidate);
             }
             let candidate = candidate.with_fallback(&self.settings.display_profiles);
+            if candidate.name.is_empty() && candidate.email.is_empty() {
+                continue;
+            }
             if !next.display_profiles.contains(&candidate) {
                 next.remember(candidate);
             }
@@ -1425,7 +1441,7 @@ impl Service {
             return false;
         };
         let ids: BTreeSet<_> = self.settings.trusts.iter().map(|t| t.id.as_str()).collect();
-        self.known_providers.iter().any(|provider| {
+        self.inventory.records.iter().any(|provider| {
             [
                 Some(primary),
                 self.settings.last.as_ref(),
@@ -1582,7 +1598,7 @@ impl Service {
             HashMap::new();
         let primary_label = primary.map(account_label).unwrap_or_default();
         let active_labels: Vec<String> = candidate_identities.iter().map(account_label).collect();
-        if needs_lookup && !self.known_providers.is_empty() {
+        if needs_lookup && !self.inventory.records.is_empty() {
             if let (Some(paths), Some(primary)) = (paths, primary) {
                 if let Ok(canonical) = CanonicalPaths::from_paths(paths) {
                     let wanted: BTreeSet<_> = self
@@ -1591,7 +1607,7 @@ impl Service {
                         .iter()
                         .map(|item| item.id.as_str())
                         .collect();
-                    for rec in &self.known_providers {
+                    for rec in &self.inventory.records {
                         for (idx, active) in candidate_identities.iter().enumerate() {
                             for follow in [false, true] {
                                 let candidate_target = Target {
@@ -1734,7 +1750,7 @@ impl Service {
         {
             self.observed = None;
             self.last_env = None;
-            self.known_providers.clear();
+            self.inventory = Default::default();
             self.known_providers_stamp = None;
             self.stats = Counts::default();
             self.last_mark = None;
@@ -1896,6 +1912,7 @@ impl Service {
             login,
             active,
             profiles,
+            catalog: std::mem::take(&mut self.snapshot.catalog),
             provider,
             provider_name,
             endpoint,
@@ -1955,7 +1972,7 @@ impl Service {
         self.clear_scan();
         self.observed = None;
         self.last_env = None;
-        self.known_providers.clear();
+        self.inventory = Default::default();
         self.known_providers_stamp = None;
         self.stats = Counts::default();
         self.last_mark = None;

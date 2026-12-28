@@ -26,6 +26,35 @@ const zh = {
   'home.checkConflict': '查看恢复详情',
   'home.pending': '待同步',
   'settings.sync': '账号与同步',
+  'catalog.title': '账号与 API 服务商',
+  'catalog.accounts': 'Codex 账号',
+  'catalog.providers': 'API 服务商',
+  'catalog.choose': '选择主账号',
+  'catalog.save': '设为主账号',
+  'catalog.setup': '主账号用于存放固定归档的会话。选好后，再确认同步目标。',
+  'catalog.subtitle': '选择主账号不会切换登录，也不会同步会话。',
+  'catalog.hint': '默认将归档会话固定到主账号。仅可选择已核对身份的 Codex 账号。',
+  'catalog.change': '保存后自动同步将暂停。主账号是信任范围的一部分，请回到概览核对并确认目标。',
+  'catalog.saved': '已设置主账号，自动同步仍处于暂停状态。',
+  'catalog.approval': '请核对同步目标和归档规则。确认信任后才会开启自动同步。',
+  'catalog.direct': '请先在 CC Switch 确认当前直连配置，再选择主账号。',
+  'catalog.verified': '已信任',
+  'catalog.untrusted': '未信任',
+  'catalog.unknown': '身份待核对',
+  'catalog.recheck': '无法核对身份，请在 CC Switch 中检查此账号后刷新。',
+  'catalog.retained': '已保留原主账号，当前无法核对资料',
+  'catalog.empty': '尚未发现 Codex 账号。请在 CC Switch 登录后刷新。',
+  'catalog.noApi': '未发现 Codex API 服务商。',
+  'catalog.unsupported': '无法核对直连地址',
+  'catalog.partial': '部分资料无法读取，请检查 CC Switch 的账号和数据库。',
+  'catalog.info': '请在 CC Switch 切换账号或服务商。信任状态按当前归属、地址和归档规则显示。',
+  'catalog.changed': '账号资料有变，请刷新后重新选择。',
+  'sort.start': '排序',
+  'sort.finish': '完成',
+  'sort.move': '移动',
+  'sort.hint': '拖动右侧手柄或用上下方向键调整顺序。',
+  'sort.note': '仅调整显示顺序，不影响信任或同步设置。',
+  'sort.changed': '信任列表已更新，请取消后重新排序。',
   'settings.general': '通用',
   'settings.unbound': '请在「同步概览」绑定主账号。',
   'settings.theme': '外观',
@@ -427,6 +456,35 @@ const en: Record<CopyKey, string> = {
   'home.checkConflict': 'View recovery details',
   'home.pending': 'pending',
   'settings.sync': 'Accounts and sync',
+  'catalog.title': 'Accounts and API providers',
+  'catalog.accounts': 'Codex accounts',
+  'catalog.providers': 'API providers',
+  'catalog.choose': 'Choose primary account',
+  'catalog.save': 'Set as primary',
+  'catalog.setup': 'Pinned archives stay with your primary account. Review the sync target separately.',
+  'catalog.subtitle': 'Choosing a primary account won’t switch your login or sync any sessions.',
+  'catalog.hint': 'Archived sessions stay with the primary account by default. Only verified Codex identities can be selected.',
+  'catalog.change': 'Saving pauses auto-sync. Trust depends on the primary account. Review the target in Overview.',
+  'catalog.saved': 'Primary account set. Auto-sync is paused.',
+  'catalog.approval': 'Review the sync target and archive rule. Auto-sync starts only after you approve the target.',
+  'catalog.direct': 'Check the current direct connection in CC Switch before choosing a primary account.',
+  'catalog.verified': 'Trusted',
+  'catalog.untrusted': 'Not trusted',
+  'catalog.unknown': 'Identity unavailable',
+  'catalog.recheck': 'Identity unverified. Check this account in CC Switch and refresh.',
+  'catalog.retained': 'Saved primary account. Details currently unavailable.',
+  'catalog.empty': 'No Codex accounts found. Sign in through CC Switch and refresh.',
+  'catalog.noApi': 'No Codex API providers found.',
+  'catalog.unsupported': 'Direct endpoint unavailable',
+  'catalog.partial': 'Some entries could not be read. Check the accounts and database in CC Switch.',
+  'catalog.info': 'Switch accounts or providers in CC Switch. Trust reflects the current ownership, endpoint and archive rule.',
+  'catalog.changed': 'Account details changed. Refresh and choose again.',
+  'sort.start': 'Reorder',
+  'sort.finish': 'Done',
+  'sort.move': 'Move',
+  'sort.hint': 'Drag the handles or use the up and down arrow keys.',
+  'sort.note': 'This only changes the display order. Trust and sync settings stay the same.',
+  'sort.changed': 'The list changed. Cancel and start reordering again.',
   'settings.general': 'General',
   'settings.unbound': 'Set your primary account in Overview.',
   'settings.theme': 'Appearance',
@@ -890,7 +948,8 @@ export function destinations(snapshot: WireSnapshot, t: Translate) {
 
 /** Resolve a profile only by its opaque identifier; display fields never decide account identity. */
 export function profileDisplay(snapshot: WireSnapshot, id: string): { name: string; email: string; text: string } | null {
-  const profile = id ? snapshot.profiles.find(item => item.id === id) : undefined
+  const profile = id ? snapshot.profiles.find(item => item.id === id) ??
+    snapshot.catalog?.accounts.find(item => item.label === id && item.primary && id === snapshot.primary) : undefined
   if (!profile) return null
   const email = profile.email.trim()
   const name = profile.name.trim() || email
@@ -1000,6 +1059,8 @@ export function backupActionLabel(kind: 'reveal' | 'delete', when: string, mac: 
 export function formatNotice(notice: NoticePayload, language: ResolvedLanguage): string {
   const t = copy(language)
   switch (notice.kind) {
+    case 'primary':
+      return t('catalog.saved')
     case 'sync':
       return t('scope.loaded')
     case 'bind':
@@ -1306,6 +1367,9 @@ export const backendKeys: Record<string, CopyKey> = {
   'paused': 'error.paused',
   'readonly': 'error.readonly',
   'primary_required': 'error.primaryRequired',
+  'primary_selected': 'catalog.saved',
+  'account_changed': 'catalog.changed',
+  'order_changed': 'sort.changed',
   'login_unconfirmed': 'error.loginUnconfirmed',
   'identity_unconfirmed': 'error.loginUnconfirmed',
   'provider_unconfirmed': 'error.providerUnconfirmed',

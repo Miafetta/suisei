@@ -8,6 +8,9 @@ use std::{
 };
 use suisei::{environment, service::Service};
 
+#[path = "control/directory.rs"]
+mod directory;
+
 const ACCOUNT: &str = "10000000-0000-4000-8000-000000000001";
 const ID: &str = "00000000-0000-4000-8000-000000000010";
 const KEY: &str = "synthetic-never-send-or-persist";

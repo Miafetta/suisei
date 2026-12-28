@@ -167,6 +167,12 @@ export class Session {
   }
 
   previewSync() { return this.providePreview('sync', 'preview', '') }
+  previewFirstRule(rule: Rule) {
+    const v = this.view
+    if (v.preview?.kind !== 'sync' || v.preview.before.trusts.length || !v.preview.before.primary ||
+      (rule !== 'follow' && rule !== 'fixed')) return Promise.resolve(false)
+    return this.providePreview('sync', 'previewRule', rule, true)
+  }
   previewBind(rule: Rule | '' = '') {
     if (rule !== '' && rule !== 'follow' && rule !== 'fixed') return Promise.resolve(false)
     if (!this.view.state.login.trim()) return Promise.resolve(false)
@@ -400,6 +406,20 @@ export class Session {
   }
 
   pause() { return this.run('pause', '') }
+  selectPrimary(key: string) {
+    const s = this.view.state
+    if (!s.writable || s.status === 'working' || s.backup.recovery !== 'none' ||
+      !s.catalog?.accounts.some(a => a.key === key && a.selectable && !a.primary)) return Promise.resolve(false)
+    return this.run('selectPrimary', key, {kind: 'primary'})
+  }
+  orderTrusts(before: string[], after: string[]) {
+    const s = this.view.state
+    if (s.status === 'working' || s.backup.recovery !== 'none' || before.length < 2 ||
+        before.length !== s.trusts.length || before.some((id, i) => s.trusts[i].id !== id) ||
+        new Set(before).size !== before.length || after.length !== before.length ||
+        new Set(after).size !== before.length || after.some(id => !before.includes(id))) return Promise.resolve(false)
+    return this.run('orderTrusts', JSON.stringify({before, after}))
+  }
   resume() {
     if (!this.view.state.trusted || !this.view.state.writable) return Promise.resolve(false)
     return this.run('resume', '')

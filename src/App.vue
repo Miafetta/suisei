@@ -130,7 +130,7 @@ watch(page, current => { if (current !== 'diagnose') modalHandlesError.value = f
 watch(language, lang => { document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en' }, { immediate: true })
 watch(() => view.notice, (notice, _, cleanup) => {
   if (!notice) return
-  if (notice.kind === 'bind' || (notice.kind === 'paths' && notice.reset) || (notice.kind === 'revoked' && notice.current)) {
+  if (notice.kind === 'primary' || notice.kind === 'bind' || (notice.kind === 'paths' && notice.reset) || (notice.kind === 'revoked' && notice.current)) {
     navigate('home')
   }
   const timer = window.setTimeout(() => session.dismissNotice(), 3600)

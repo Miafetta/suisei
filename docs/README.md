@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Miafetta/suisei/releases"><img src="https://img.shields.io/badge/Version-0.1.0-2762a8" alt="Source version 0.1.0"></a>
+  <a href="https://github.com/Miafetta/suisei/releases"><img src="https://img.shields.io/badge/Version-0.1.1-2762a8" alt="Source version 0.1.1"></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Windows-x64-0078D4?logo=windows" alt="Windows x64">
   <img src="https://img.shields.io/badge/macOS-ARM64-222222?logo=apple" alt="macOS ARM64">
@@ -24,9 +24,11 @@
 ## Features
 
 - **Session migration** covers all projects on this computer. Unarchived sessions move to the active account as a group. You can’t select individual sessions.
+- **Accounts and API providers** lists the Codex accounts and providers Suisei finds in CC Switch. Choose a primary account and see which configuration is active and which targets you trust.
 - **Archived sessions** stay with your primary account by default. You can choose to migrate them along with unarchived sessions.
 - **Migration previews** show the destination account, workspace, API URL and number of affected sessions.
 - **Automatic sync** applies only to trusted targets. You can switch back without approving the same target again, pause sync or revoke trust at any time.
+- **Custom ordering** lets you drag trusted sync targets into your preferred order in Settings. Suisei remembers the order after a restart.
 - **Local backups** are created before Suisei updates sessions. You can review sync history, manage backups and check recovery options after an interruption.
 
 ## Migration example
@@ -55,8 +57,11 @@ By default, the Windows installer and app are unsigned. The macOS app has an ad-
 > On macOS, Suisei starts in read-only mode by default. Select **Allow changes…** in **Overview** before setting up your primary account.
 
 1. Make an independent backup of your local sessions. Disable other session sync tools and turn off **Unify Codex session history** in CC Switch.
-2. Select a direct OpenAI connection in CC Switch and sign in to the account you want to use as your primary account.
-3. In Suisei, open **Overview** and select **Review sync settings**. Check your primary account, archive rule and affected sessions, then select **Set account and enable auto-sync**.
+2. Add your Codex accounts in CC Switch and select the direct connection you want to use.
+3. In Suisei, go to **Overview** and select **Choose primary account**. Check the account and workspace, then select **Set as primary**. Your login stays the same and auto-sync remains paused.
+4. Select **Review sync target**. Check the active account or API provider, archive rule and affected sessions. Select **Trust and sync** to approve the target. If no sessions need to move, select **Trust and enable auto-sync**.
+
+To change your primary account, open **Accounts and API providers** in **Settings**. Only Codex accounts whose identity Suisei can verify are eligible. After a change, return to Overview to review the sync target.
 
 ### Switch accounts or providers
 

@@ -48,10 +48,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 fn valid_external(action: &str, value: &str) -> bool {
-    let limit = if action == "previewRepair" {
-        MAX_REPAIR_SELECTION
-    } else {
-        MAX_VALUE
+    let limit = match action {
+        "previewRepair" => MAX_REPAIR_SELECTION,
+        "orderTrusts" => 272 * 1024, // Two lists of at most 1024 IDs, 128 ASCII bytes each.
+        _ => MAX_VALUE,
     };
     if value.len() > limit || value.chars().any(|c| matches!(c, '\0' | '\r' | '\n')) {
         return false;
@@ -60,6 +60,13 @@ fn valid_external(action: &str, value: &str) -> bool {
         "status" | "refresh" | "pause" | "resume" | "preview" | "cancel" | "sessions"
         | "cancelScan" | "pickHome" | "pickCc" | "resetPaths" => value.is_empty(),
         "previewBind" => matches!(value, "" | "follow" | "fixed"),
+        "selectPrimary" => {
+            value.len() == 43
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        }
+        "orderTrusts" => value.starts_with('{') && value.ends_with('}'),
         "previewRule" => matches!(value, "follow" | "fixed"),
         "language" => matches!(value, "system" | "en" | "zh"),
         "previewRetention" => matches!(value, "0" | "7" | "30" | "90"),
@@ -570,8 +577,8 @@ fn worker(app: AppHandle, rx: mpsc::Receiver<Event>, home: PathBuf, app_dir: Pat
     };
     if upgraded {
         app.dialog().message(tr(english(&service.snapshot().language),
-            "已保留语言、目录和原有备份。自动同步与清理已关闭。请重新绑定主账号、确认目标，并按需设置归档、保留规则和登录时启动。Mac 需重新允许写入。",
-            "Language, folders and backups are preserved. Sync and cleanup are off. Bind the primary account and approve targets again. Review archive, retention and login settings. On Mac, allow writes again."))
+            "已保留语言、目录、备份和可核对的主账号。旧版授权范围无法沿用，自动同步与清理已关闭。请核对主账号并重新确认同步目标，按需设置归档、保留规则和登录时启动。Mac 需重新允许写入。",
+            "Folders, language and backups are preserved, along with the primary account if verified. Legacy trust cannot be reused. Sync and cleanup are off. Check the primary account, approve targets again and review archive, retention and login settings. On Mac, allow writes again."))
             .title("Suisei").blocking_show();
     }
     let handle = app.clone();
@@ -790,6 +797,16 @@ mod tests {
         assert!(valid_external("previewRule", "follow"));
         assert!(valid_external("previewBind", "fixed"));
         assert!(!valid_external("previewBind", "other"));
+        assert!(valid_external("selectPrimary", &"a".repeat(43)));
+        for invalid in ["user-123456", &"a".repeat(44), &"?".repeat(43)] {
+            assert!(!valid_external("selectPrimary", invalid));
+        }
+        assert!(valid_external("orderTrusts", r#"{"before":[],"after":[]}"#));
+        assert!(!valid_external("orderTrusts", "[]"));
+        assert!(!valid_external(
+            "orderTrusts",
+            &format!("{{{}}}", "a".repeat(272 * 1024))
+        ));
         assert!(!valid_external("previewRule", "other"));
         assert!(valid_external("recover", "synthetic-token"));
         assert!(!valid_external("confirm", ""));

@@ -36,6 +36,8 @@ const hasWritable = computed(() =>
 const conflict = computed(() => kind.value === 'recovery' && !['before', 'after', 'mixed'].includes(state.value.backup.recovery))
 const noWork = computed(() => kind.value === 'sync' && state.value.trusted && !state.value.paused && !hasWritable.value)
 const bindFirst = computed(() => kind.value === 'bind' && !before.value.primary)
+const firstTrust = computed(() => kind.value === 'sync' && before.value.catalog && before.value.primary &&
+  !before.value.trusted && !before.value.trusts.length)
 const waitingOnly = computed(() => noWork.value && state.value.busy > 0 && state.value.writable && current.value)
 const explainTrust = computed(() => kind.value === 'bind' || !state.value.trusted)
 
@@ -128,6 +130,7 @@ const enabled = computed(() => !locked.value && current.value && Boolean(props.p
 const relayName = computed(() => providerDisplayName(state.value, props.t))
 const showRelayConsent = computed(() => state.value.provider === 'custom')
 const autoNote = computed(() => {
+  if (firstTrust.value && hasWritable.value) return props.t('preview.auto')
   if (kind.value === 'rule' && !state.value.trusted) return props.t(before.value.paused ? 'preview.resume' : 'preview.auto')
   if (kind.value === 'sync' && before.value.paused && hasWritable.value) return props.t('preview.resume')
   return ''
@@ -161,7 +164,9 @@ const changedFolders = computed(() => {
 
 const rules: Rule[] = ['fixed', 'follow']
 function switchRule(rule: Rule) {
-  if (enabled.value && state.value.followArchived !== (rule === 'follow')) void props.session.previewBind(rule)
+  if (!enabled.value || state.value.followArchived === (rule === 'follow')) return
+  if (firstTrust.value) void props.session.previewFirstRule(rule)
+  else void props.session.previewBind(rule)
 }
 </script>
 
@@ -172,7 +177,7 @@ function switchRule(rule: Rule) {
         <RepairProgress :progress="syncRun" :language="language" :t="t" compact />
       </template>
       <template v-else>
-        <template v-if="bindFirst">
+        <template v-if="bindFirst || firstTrust">
           <h3>{{ t('preview.bindRule') }}</h3>
           <div class="panel">
             <label v-for="rule in rules" :key="rule" class="row">

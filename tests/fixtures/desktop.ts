@@ -111,6 +111,20 @@ export async function desktop(page: Page, overrides: Partial<WireSnapshot> = {})
           }
           if (action === 'autostart') state.autostart = value === 'true'
           if (action === 'enableWrites') state.writable = true
+          if (action === 'selectPrimary') {
+            const next = state.catalog?.accounts.find(a => a.key === value && a.selectable && !a.primary)
+            if (!next || !state.writable) throw Error('Invalid account')
+            for (const a of state.catalog!.accounts) a.primary = a === next
+            Object.assign(state, {primary:next.label,active:state.login || state.active || next.label,
+              trusted:false,currentTrust:'',paused:true,status:'paused',token:'',message:'primary_selected'})
+          }
+          if (action === 'orderTrusts') {
+            const {before, after} = JSON.parse(value) as { before:string[]; after:string[] }
+            const entries = new Map(state.trusts.map(item => [item.id, item]))
+            if (JSON.stringify(before) !== JSON.stringify([...entries.keys()]) || after.length !== before.length ||
+              new Set(after).size !== after.length || !after.every(id => entries.has(id))) throw Error('Invalid order')
+            state.trusts = after.map(id => entries.get(id)!)
+          }
           if (action === 'revoke') {
             state.trusts = state.trusts.filter(x=>x.id!==value)
             if (value === state.currentTrust) { state.paused = true; state.trusted = false; state.currentTrust = '' }
