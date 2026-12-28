@@ -493,6 +493,7 @@ it.describe('bilingual copy, error mappings and formatting', () => {
       'src-tauri/src/service.rs',
       'src-tauri/src/service/state.rs',
       'src-tauri/src/service/directory.rs',
+      'src-tauri/src/service/permissions.rs',
       'src-tauri/src/service/candidates.rs',
       'src-tauri/src/desktop.rs',
     ]
@@ -648,6 +649,14 @@ it.describe('bilingual copy, error mappings and formatting', () => {
     expect(isSnapshot(redactedSnap)).toBe(true)
     expect(redactedSnap.endpoint).toContain('•••')
     expect(JSON.stringify(redactedSnap)).not.toContain('synthetic-never-send-or-persist')
+
+    const transfer = extract('SYNTHETIC_SNAPSHOT_TRANSFER=')
+    expect(isSnapshot(transfer)).toBe(true)
+    expect(transfer.providerTrusted).toBe(true)
+    expect(transfer.trusted).toBe(false)
+    expect(transfer.catalog?.providers.find(p => p.current)?.authorized).toBe(false)
+    expect(transfer.transfers).toEqual([{ from: transfer.primary, to: transfer.active, count: 1, reusable: true }])
+    expect(JSON.stringify(transfer)).not.toContain('synthetic-never-send-or-persist')
 
     const backupErrSnap = extract('SYNTHETIC_SNAPSHOT_BACKUP_ERR=')
     expect(isSnapshot(backupErrSnap)).toBe(true)

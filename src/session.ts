@@ -26,6 +26,7 @@ function fingerprint(snapshot: WireSnapshot): string {
   return JSON.stringify([
     snapshot.status, snapshot.home, snapshot.cc, snapshot.primary, snapshot.login, snapshot.active,
     snapshot.provider, snapshot.endpoint, snapshot.source, snapshot.followArchived, snapshot.writable,
+    snapshot.providerTrusted, snapshot.transfers, snapshot.currentTrust,
     snapshot.trusted, snapshot.paused, snapshot.threads, snapshot.archives, snapshot.files, snapshot.rows,
     snapshot.busy, snapshot.repairs, snapshot.retention, snapshot.retentionCount, snapshot.token,
     snapshot.backup.recovery, snapshot.backup.token,
@@ -61,7 +62,7 @@ export class Session {
 
   private async send(action: ControlAction, value: string): Promise<unknown> {
     const phase = action === 'sessions' ? 'scan' : action === 'repair' ? 'repair' :
-      action === 'confirm' ? 'sync' : ['preview', 'previewRule', 'previewBind'].includes(action) ? 'check' : null
+      action === 'confirm' || action === 'confirmTransfer' ? 'sync' : ['preview', 'previewRule', 'previewBind'].includes(action) ? 'check' : null
     if (!phase) return this.desktop.send(action, value)
     const v = this.view
     if (phase === 'repair') v.repairProgress = { phase, processed: 0, total: v.state.threads }
@@ -92,7 +93,7 @@ export class Session {
       // The worker's error snapshot can arrive while its command is still pending.
       v.state = {
         ...v.state, status: 'error', message: cause, provider: '', providerName: '', active: '', login: '',
-        endpoint: '', trusted: false, currentTrust: '', source: '', profiles: [], busyTitles: [],
+        endpoint: '', providerTrusted: false, transfers: [], trusted: false, currentTrust: '', source: '', profiles: [], busyTitles: [],
         threads: 0, archives: 0, rows: 0, files: 0, busy: 0, token: '',
       }
     }
@@ -255,7 +256,7 @@ export class Session {
     }
   }
 
-  async confirm(): Promise<boolean> {
+  async confirm(decision: 'sync' | 'ownership' | 'transfer' = 'sync'): Promise<boolean> {
     const v = this.view
     const p = v.preview
     if (!this.idle() || !p || !validToken(p.token) || !previewCurrent(p, v.state)) return false
@@ -265,8 +266,13 @@ export class Session {
     if (p.kind === 'retention' && !['0', '7', '30', '90'].includes(p.arg) &&
       !retentionCounts.some(n => p.arg === 'count:' + n)) return false
     if (p.kind === 'deleteBackup' && v.state.backup.entries.findIndex(item => item.id === p.arg) <= 0) return false
+    const sync = ['sync', 'bind', 'rule'].includes(p.kind)
+    if (sync && p.verified.provider === 'custom' && p.verified.providerTrusted === false) return false
+    const required = sync && p.verified.transfers?.length ? (p.verified.currentTrust ? 'transfer' : 'ownership') : 'sync'
+    if (decision !== required) return false
+    const approval = decision === 'ownership' ? 'approveOwnership' : decision === 'transfer' ? 'confirmTransfer' : 'confirm'
     const action = {
-      sync: 'confirm', bind: 'confirm', rule: 'confirm', repair: 'repair',
+      sync: approval, bind: approval, rule: approval, repair: 'repair',
       retention: 'retention', recovery: 'recover', deleteBackup: 'deleteBackup', paths: 'confirmPaths',
     } as const
     p.busy = true
@@ -279,7 +285,7 @@ export class Session {
       if (!isSnapshot(result)) throw new Error('MALFORMED')
       v.state = result
       v.preview = null
-      v.notice = this.buildConfirmNotice(p, result)
+      v.notice = decision === 'ownership' ? null : this.buildConfirmNotice(p, result)
       return true
     } catch (cause) {
       this.discardPreview()
@@ -406,6 +412,14 @@ export class Session {
   }
 
   pause() { return this.run('pause', '') }
+  providerDecision(key: string, grant: boolean) {
+    const s = this.view.state
+    const row = s.catalog?.providers.find(p => p.key === key)
+    if (!s.writable || s.backup.recovery !== 'none' || s.status === 'recovery' || !row ||
+      row.trusted === grant || (grant && !(row.current && row.available))) return Promise.resolve(false)
+    return this.run(grant ? 'trustProvider' : 'revokeProvider', key)
+  }
+
   selectPrimary(key: string) {
     const s = this.view.state
     if (!s.writable || s.status === 'working' || s.backup.recovery !== 'none' ||
@@ -444,6 +458,11 @@ export class Session {
     try { await this.desktop.send('cancelScan', '') }
     catch (cause) { if (this.view.busy === 'sessions') this.fail(cause) }
   }
+  revokeTransfers(id: string) {
+    if (!this.view.state.trusts.some(t => t.id === id && t.transferCount)) return Promise.resolve(false)
+    return this.run('revokeTransfers', id)
+  }
+
   revoke(id: string) {
     if (!this.view.state.trusts.some(trust => trust.id === id)) return Promise.resolve(false)
     const isCurrent = id === this.view.state.currentTrust

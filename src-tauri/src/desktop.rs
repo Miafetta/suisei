@@ -60,7 +60,7 @@ fn valid_external(action: &str, value: &str) -> bool {
         "status" | "refresh" | "pause" | "resume" | "preview" | "cancel" | "sessions"
         | "cancelScan" | "pickHome" | "pickCc" | "resetPaths" => value.is_empty(),
         "previewBind" => matches!(value, "" | "follow" | "fixed"),
-        "selectPrimary" => {
+        "selectPrimary" | "trustProvider" | "revokeProvider" => {
             value.len() == 43
                 && value
                     .bytes()
@@ -81,8 +81,10 @@ fn valid_external(action: &str, value: &str) -> bool {
         }
         "enableWrites" => value == "yes",
         "autostart" => matches!(value, "true" | "false"),
-        "confirm" | "confirmPaths" | "repair" | "retention" | "deleteBackup" | "recover"
-        | "previewRepair" | "revoke" => !value.trim().is_empty(),
+        "confirm" | "confirmTransfer" | "approveOwnership" | "revokeTransfers" | "confirmPaths"
+        | "repair" | "retention" | "deleteBackup" | "recover" | "previewRepair" | "revoke" => {
+            !value.trim().is_empty()
+        }
         _ => false,
     }
 }
@@ -797,6 +799,17 @@ mod tests {
         assert!(valid_external("previewRule", "follow"));
         assert!(valid_external("previewBind", "fixed"));
         assert!(!valid_external("previewBind", "other"));
+        for action in [
+            "trustProvider",
+            "revokeProvider",
+            "revokeTransfers",
+            "approveOwnership",
+            "confirmTransfer",
+        ] {
+            assert!(valid_external(action, &"a".repeat(43)));
+            assert!(!valid_external(action, ""));
+        }
+        assert!(!valid_external("trustProvider", "not.a.confirmation"));
         assert!(valid_external("selectPrimary", &"a".repeat(43)));
         for invalid in ["user-123456", &"a".repeat(44), &"?".repeat(43)] {
             assert!(!valid_external("selectPrimary", invalid));

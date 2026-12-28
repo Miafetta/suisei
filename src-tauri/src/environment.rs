@@ -34,6 +34,7 @@ pub struct ProviderRecord {
     pub endpoint: String,
     pub endpoint_display: String,
     pub(crate) managed_account_id: Option<String>,
+    pub(crate) api_revision: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -920,6 +921,55 @@ fn bearer_token_in(config: &Table) -> Option<&str> {
         .as_str()
 }
 
+fn api_credential<'a>(auth: Option<&'a Map<String, Value>>, config: &'a Table) -> Option<&'a str> {
+    [
+        auth.and_then(|a| a.get("OPENAI_API_KEY"))
+            .and_then(Value::as_str),
+        bearer_token_in(config),
+        config
+            .get("experimental_bearer_token")
+            .and_then(toml::Value::as_str),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::trim)
+    .find(|s| !s.is_empty())
+}
+
+// Bind approval to the effective credential and transport, never to a display
+// name or a ChatGPT login. No credential or standalone revision goes to the UI.
+fn direct_revision(config: &Table, credential: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let id = config
+        .get("model_provider")
+        .and_then(toml::Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    let route = config
+        .get("model_providers")
+        .and_then(|v| v.get(id))
+        .and_then(toml::Value::as_table)
+        .unwrap_or(config);
+    let mut h = Sha256::new();
+    for part in [
+        "Suisei/direct/v1",
+        id,
+        credential,
+        &route
+            .get("wire_api")
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+        &route
+            .get("requires_openai_auth")
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+    ] {
+        h.update((part.len() as u64).to_be_bytes());
+        h.update(part.as_bytes());
+    }
+    URL_SAFE_NO_PAD.encode(h.finalize())
+}
+
 fn collect_provider_secrets<'a>(
     stored_auth: Option<&'a Map<String, Value>>,
     stored_config: &'a Table,
@@ -959,6 +1009,7 @@ struct ValidatedProvider {
     stored_endpoint: Option<String>,
     endpoint_display: String,
     meta_auth: MetaAuth,
+    api_revision: String,
 }
 
 fn validate_provider(
@@ -1063,6 +1114,7 @@ fn validate_provider(
     let stored_config: Table = stored_config_text
         .parse()
         .map_err(|_| invalid("error.provider.invalid"))?;
+    let mut api_revision = String::new();
     let (stored_endpoint, provider_name, endpoint_display) = if official {
         (None, Some("OpenAI".to_owned()), String::new())
     } else {
@@ -1080,18 +1132,9 @@ fn validate_provider(
                 "error.provider.managed"
             );
         }
-        let expected = [
-            auth.get("OPENAI_API_KEY").and_then(Value::as_str),
-            bearer_token_in(&stored_config),
-            stored_config
-                .get("experimental_bearer_token")
-                .and_then(toml::Value::as_str),
-        ]
-        .into_iter()
-        .flatten()
-        .map(str::trim)
-        .find(|s| !s.is_empty())
-        .ok_or_else(|| invalid("error.provider.apiKeyMissing"))?;
+        let expected = api_credential(Some(auth), &stored_config)
+            .ok_or_else(|| invalid("error.provider.apiKeyMissing"))?;
+        api_revision = direct_revision(&stored_config, expected);
         // validate_direct_config rejects missing tokens and identifies managed credentials.
         if let Some(actual) = bearer_token_in(live) {
             ensure!(actual.trim() == expected, "error.provider.switching");
@@ -1110,6 +1153,7 @@ fn validate_provider(
         stored_endpoint,
         endpoint_display,
         meta_auth,
+        api_revision,
     })
 }
 
@@ -1212,6 +1256,7 @@ pub(crate) fn provider_inventory(cc_dir: &Path) -> ProviderInventory {
                 provider_name: Some("OpenAI".to_owned()),
                 endpoint: OFFICIAL_ENDPOINT.to_owned(),
                 endpoint_display: String::new(),
+                api_revision: String::new(),
                 managed_account_id: binding.and_then(|m| m.bound_account_id),
             });
             continue;
@@ -1234,7 +1279,12 @@ pub(crate) fn provider_inventory(cc_dir: &Path) -> ProviderInventory {
             continue;
         };
         let endpoint_display = safe_endpoint_url(&endpoint, &secrets);
+        let config = config.as_ref().unwrap_or(&empty);
+        let api_revision = api_credential(auth, config)
+            .map(|key| direct_revision(config, key))
+            .unwrap_or_default();
         inventory.records.push(ProviderRecord {
+            api_revision,
             provider: "custom".to_owned(),
             provider_id,
             provider_name: name,
@@ -1918,6 +1968,7 @@ fn detect_with_env(
         provider_id: provider.id,
         provider_name: provider.name,
         endpoint,
+        api_revision: provider.api_revision,
         endpoint_display: provider.endpoint_display,
         managed_account_id: login.managed_account_id,
         login: login.identity,

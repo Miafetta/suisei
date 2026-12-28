@@ -5,6 +5,7 @@ use anyhow::{ensure, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,14 @@ use std::path::{Path, PathBuf};
 const VERSION: u32 = 2;
 const FORMAT: &str = "suisei/settings";
 const MAX_SETTINGS: u64 = 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ApiDecision {
+    Imported,
+    Approved,
+    Revoked,
+}
 
 pub fn sha(parts: &[&[u8]]) -> String {
     scoped_sha(b"Suisei/v2", parts)
@@ -49,6 +58,8 @@ pub struct Settings {
     pub primary: Option<Identity>,
     pub last: Option<Identity>,
     pub trusts: Vec<ListItem>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) api_providers: BTreeMap<String, ApiDecision>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(windows, serde(with = "protected"))]
     pub(super) display_profiles: Vec<SeenProfile>,
@@ -72,6 +83,7 @@ impl Default for Settings {
             primary: None,
             last: None,
             trusts: Vec::new(),
+            api_providers: BTreeMap::new(),
             display_profiles: Vec::new(),
             last_success: String::new(),
         }
@@ -109,7 +121,28 @@ impl Settings {
             self.trusts.len() <= 1024 && self.last_success.len() <= 64,
             "settings_invalid"
         );
+        let digest = |value: &String| {
+            value.len() == 43
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        };
+        ensure!(
+            self.api_providers.len() <= 2048 && self.api_providers.keys().all(digest),
+            "settings_invalid"
+        );
+        let mut ids = std::collections::BTreeSet::new();
         for item in &self.trusts {
+            ensure!(ids.insert(&item.id), "settings_invalid");
+            ensure!(
+                item.transfers.len() <= 1024
+                    && item.transfers.iter().all(digest)
+                    && item
+                        .api
+                        .as_ref()
+                        .is_none_or(|key| digest(key) && self.provider_allowed(key)),
+                "settings_invalid"
+            );
             ensure!(
                 !item.id.is_empty()
                     && item.id.len() <= 128
@@ -123,6 +156,12 @@ impl Settings {
             );
         }
         Ok(())
+    }
+    pub(super) fn provider_allowed(&self, key: &str) -> bool {
+        matches!(
+            self.api_providers.get(key),
+            Some(ApiDecision::Approved | ApiDecision::Imported)
+        )
     }
     // Display data never authorizes a target. Only the active account of a
     // trusted target needs to be recognisable when it is no longer signed in.
@@ -171,6 +210,7 @@ impl Settings {
         self.primary = None;
         self.last = None;
         self.trusts.clear();
+        self.api_providers.clear();
         self.display_profiles.clear();
         self.last_success.clear();
     }
@@ -253,9 +293,8 @@ pub(super) fn load_with_home(dir: &Path, home: Option<&Path>) -> Result<(Setting
     Ok((settings, upgrade))
 }
 
-pub fn save(dir: &Path, settings: &Settings) -> Result<()> {
+fn encode_settings(settings: &Settings) -> Result<Vec<u8>> {
     settings.validate()?;
-    fs::create_dir_all(dir).map_err(|_| anyhow::anyhow!("settings_write_failed"))?;
     let encode =
         |s: &Settings| serde_json::to_vec(s).map_err(|_| anyhow::anyhow!("settings_write_failed"));
     let mut data = encode(settings)?;
@@ -266,6 +305,16 @@ pub fn save(dir: &Path, settings: &Settings) -> Result<()> {
         data = encode(&compact)?;
         ensure!(data.len() as u64 <= MAX_SETTINGS, "settings_write_failed");
     }
+    Ok(data)
+}
+
+pub(super) fn preflight(settings: &Settings) -> Result<()> {
+    encode_settings(settings).map(|_| ())
+}
+
+pub fn save(dir: &Path, settings: &Settings) -> Result<()> {
+    let data = encode_settings(settings)?;
+    fs::create_dir_all(dir).map_err(|_| anyhow::anyhow!("settings_write_failed"))?;
     let temp = dir.join(format!(".settings-{}.tmp", uuid::Uuid::new_v4()));
     let result = (|| -> Result<()> {
         let mut options = OpenOptions::new();
@@ -423,6 +472,7 @@ mod tests {
             trusts: vec![ListItem {
                 id: "old-trust".into(),
                 title: "old".into(),
+                ..ListItem::default()
             }],
             ..Settings::default()
         })
@@ -573,6 +623,7 @@ mod tests {
         s.trusts.push(ListItem {
             id: "abc".into(),
             title: "safe".into(),
+            ..ListItem::default()
         });
         save(dir.path(), &s).unwrap();
         assert_eq!(load(dir.path()).unwrap(), (s, false));

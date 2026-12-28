@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Check, ShieldCheck, UserRound } from 'lucide-vue-next'
-import type { AccountChoice, View } from '../contract'
+import type { AccountChoice, ApiChoice, View } from '../contract'
 import { workspaceId, type Translate } from '../copy'
 import type { Session } from '../session'
+import ApiConsent from './ApiConsent.vue'
 import Layer from './Layer.vue'
 import ProviderIcon from './ProviderIcon.vue'
 
@@ -12,6 +13,7 @@ const emit = defineEmits<{ close: [] }>()
 const state = computed(() => props.view.state)
 const catalog = computed(() => state.value.catalog)
 const selected = ref('')
+const pendingApi = ref<ApiChoice>()
 const choice = computed(() => catalog.value?.accounts.find(a => a.key === selected.value && a.selectable && !a.primary))
 const busy = computed(() => !props.session.idle(true))
 const blocked = computed(() => {
@@ -39,9 +41,11 @@ async function save() {
 </script>
 
 <template>
-  <Layer :icon="UserRound" :title="t('catalog.title')" :subtitle="t('catalog.subtitle')"
+  <ApiConsent v-if="pendingApi" :api="pendingApi" :view="view" :session="session" :t="t" @close="pendingApi = undefined" />
+  <Layer v-else :icon="UserRound" :title="t('catalog.title')" :subtitle="t('catalog.subtitle')"
     :close-label="t('nav.close')" :locked="busy" @close="emit('close')">
     <p v-if="view.error" class="alert" role="alert">{{ view.error }}</p>
+    <p v-if="catalog?.migrationFailed" class="alert" role="alert">{{ t('api.importFailed') }} {{ t('api.importRetry') }}</p>
     <p v-if="catalog?.incomplete" class="alert" role="status">{{ t('catalog.partial') }}</p>
     <h3>{{ t('catalog.accounts') }}</h3>
     <div v-if="catalog?.accounts.length" class="panel flat-list account-list">
@@ -78,10 +82,13 @@ async function save() {
             <span v-if="api.current" class="current">{{ t('settings.trusts.current') }}</span>
           </span>
           <small>{{ api.endpoint || t('catalog.unsupported') }}</small>
+          <small v-if="api.trusted && api.authorized !== undefined && state.primary">{{ t(api.authorized ? 'api.ownerGranted' : 'api.ownerPending') }}</small>
         </span>
         <span v-if="api.available" class="trust-state">
           <ShieldCheck v-if="api.trusted" class="ico sm" aria-hidden="true" />{{ t(api.trusted ? 'catalog.verified' : 'catalog.untrusted') }}
         </span>
+        <button v-if="api.authorized !== undefined && (api.trusted || api.current)" type="button" class="action"
+          :disabled="busy || !!blocked || (!api.trusted && catalog.migrationFailed)" @click="pendingApi = api">{{ t(api.trusted ? 'api.manage' : 'api.review') }}</button>
       </div>
     </div>
     <p v-else class="sub">{{ t('catalog.noApi') }}</p>

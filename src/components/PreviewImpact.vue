@@ -10,6 +10,7 @@ const props = defineProps<{
   language: ResolvedLanguage
   waitingOnly: boolean
   showNoop: boolean
+  ownershipOnly?: boolean
 }>()
 
 const routes = computed(() => destinations(props.snapshot, props.t))
@@ -63,7 +64,7 @@ const hasChanges = computed(() => Boolean(props.snapshot.threads || props.snapsh
       <span class="detail">{{ t('stats.active') }} {{ activeCount }} · {{ t('stats.archived') }} {{ archivedCount }}</span>
       <small>
         <template v-if="snapshot.busy">{{ syncWaitingText(snapshot.threads, snapshot.busy, snapshot.busyTitles, language, 'preview') }}{{ language === 'en' ? ' ' : '' }}</template>
-        <template v-if="snapshot.threads > snapshot.busy || snapshot.files || snapshot.rows">{{ t('preview.safeNote') }}</template>
+        <template v-if="!ownershipOnly && (snapshot.threads > snapshot.busy || snapshot.files || snapshot.rows)">{{ t('preview.safeNote') }}</template>
       </small>
     </template>
     <b v-else>{{ t('preview.noop') }}</b>

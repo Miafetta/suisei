@@ -2,14 +2,15 @@
 import { computed, ref } from 'vue'
 import type { Component } from 'vue'
 import {
-  Archive, CircleAlert, Eye, LockOpen, MessageCircle, Pause, Play, RefreshCw, RotateCcw, UserPlus, UserRound,
+  Archive, CircleAlert, ShieldCheck, Eye, LockOpen, MessageCircle, Pause, Play, RefreshCw, RotateCcw, UserPlus, UserRound,
 } from 'lucide-vue-next'
 import StatusArt from './StatusArt.vue'
 import ProviderIcon from './ProviderIcon.vue'
 import Layer from './Layer.vue'
+import ApiConsent from './ApiConsent.vue'
 import AccountCatalog from './AccountCatalog.vue'
 import RepairProgress from './RepairProgress.vue'
-import type { ResolvedLanguage, View, WireSnapshot } from '../contract'
+import type { ApiChoice, ResolvedLanguage, View, WireSnapshot } from '../contract'
 import type { Session } from '../session'
 import {
   accountText, dateText, deferredTitleText, destinations, messageText, pendingTitleText, profileDisplay,
@@ -24,7 +25,7 @@ const props = defineProps<{
 }>()
 
 type ArtMode = 'ok' | 'working' | 'pause' | 'setup' | 'confirm' | 'conflict' | 'recover'
-type ActionKind = 'sync' | 'pause' | 'resume' | 'bind' | 'enable' | 'recover' | 'refresh' | 'accounts'
+type ActionKind = 'sync' | 'pause' | 'resume' | 'bind' | 'enable' | 'recover' | 'refresh' | 'accounts' | 'provider'
 
 interface HomeAction {
   kind: ActionKind
@@ -58,6 +59,7 @@ interface RouteRow {
 const s = computed(() => props.view.preview?.before ?? props.view.state)
 const writeOpen = ref(false)
 const accountsOpen = ref(false)
+const api = ref<ApiChoice>()
 const enabling = ref(false)
 const busy = computed(() => Boolean(props.view.busy) || props.view.previewBusy ||
   props.view.confirming || props.view.cancelling || enabling.value || Boolean(props.view.syncProgress))
@@ -132,7 +134,7 @@ const home = computed<HomeContent>(() => {
   }
 
   const setupMessage = messageText(state.message, tt)
-  const setupIssue = Boolean(setupMessage) && state.message !== 'primary_required'
+  const setupIssue = Boolean(setupMessage) && !['primary_required', 'api_trusted', 'api_revoked'].includes(state.message)
   if (state.status === 'setup' || !state.primary) {
     if (state.primary) {
       return { art: 'conflict', title: tt('status.setup'), hint: setupIssue ? setupMessage : tt('hint.setup'), actions: [refresh()] }
@@ -157,6 +159,23 @@ const home = computed<HomeContent>(() => {
     return { art: 'setup', title: tt('status.setup'), hint, actions: [refresh()] }
   }
 
+  if (state.provider === 'custom' && state.catalog?.migrationFailed && !state.providerTrusted) {
+    return { art: 'conflict', title: tt('api.importFailed'), hint: tt('api.importRetry'), actions: [refresh()] }
+  }
+  if (state.provider === 'custom' && state.providerTrusted === false) {
+    const current = state.catalog?.providers.some(p => p.current && p.available && !p.trusted)
+    return { art: 'confirm', title: tt('api.review'), hint: tt('api.required'),
+      actions: current ? [{ kind: 'provider', label: tt('api.review'), icon: ShieldCheck, primary: true }] : [refresh()] }
+  }
+  if (state.transfers?.length && !state.currentTrust) {
+    return { art: 'confirm', title: tt('owner.review'), hint: tt('owner.note'), actions: [viewPreview()] }
+  }
+  if (state.transfers?.length) {
+    return { art: 'confirm', title: tt('transfer.title'), hint: tt(state.message === 'ownership_saved' ? 'owner.saved' : 'transfer.hint'), actions: [viewPreview()] }
+  }
+  if (state.provider === 'custom' && state.providerTrusted && !state.trusted) {
+    return { art: 'confirm', title: tt('api.ownerTitle'), hint: tt('api.ownerHint'), actions: [viewPreview()] }
+  }
   if (!state.trusted) {
     // Rust may report an untrusted target as waiting, paused or confirm; none may resume directly.
     const paused = state.paused || state.status === 'paused'
@@ -253,6 +272,7 @@ function run(kind: ActionKind) {
     case 'pause': void props.session.pause(); break
     case 'resume': void props.session.resume(); break
     case 'bind': void props.session.previewBind(); break
+    case 'provider': api.value = s.value.catalog?.providers.find(p => p.current && !p.trusted); break
     case 'accounts': accountsOpen.value = true; break
     case 'enable': writeOpen.value = true; break
     case 'recover': props.session.openRecovery(); break
@@ -279,7 +299,8 @@ async function confirmWrites() {
 
 <template>
   <section class="home" :class="{ 'has-progress': syncRun }">
-    <AccountCatalog v-if="accountsOpen" :view="view" :session="session" :t="t" @close="accountsOpen = false" />
+    <ApiConsent v-if="api" :api="api" :view="view" :session="session" :t="t" @close="api = undefined" />
+    <AccountCatalog v-else-if="accountsOpen" :view="view" :session="session" :t="t" @close="accountsOpen = false" />
     <div class="home-inner page">
       <div class="status">
         <StatusArt :mode="home.art" />

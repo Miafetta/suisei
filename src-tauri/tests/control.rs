@@ -10,6 +10,8 @@ use suisei::{environment, service::Service};
 
 #[path = "control/directory.rs"]
 mod directory;
+#[path = "control/permissions.rs"]
+mod permissions;
 
 const ACCOUNT: &str = "10000000-0000-4000-8000-000000000001";
 const ID: &str = "00000000-0000-4000-8000-000000000010";
@@ -236,6 +238,7 @@ fn trust_is_scoped_to_endpoint_and_pause_survives_restart() -> Result<()> {
     app.handle("confirm", &p.token)?;
     assert!(fs::read_to_string(&f.file)?.contains("user-one"));
     f.relay("relay.example")?;
+    approve_provider(&mut app)?;
     let p = app.handle("preview", "")?;
     assert!(!p.trusted);
     assert!(!serde_json::to_string(&p)?.contains(KEY));
@@ -384,6 +387,7 @@ fn dormant_relay_queue_is_direct_but_proxy_takeover_clears_the_old_destination()
     assert!(!direct.endpoint.contains('#'));
     assert_eq!(direct.source, "last");
     assert!(!direct.trusted);
+    approve_provider(&mut app)?;
     let relay = app.handle("preview", "")?;
     db.execute("UPDATE proxy_config SET enabled=1", [])?;
     assert_eq!(
@@ -489,6 +493,7 @@ fn backup_actions_confirm_one_id_and_apply_only_the_previewed_count() -> Result<
     let bind = app.handle("previewBind", "")?;
     app.handle("confirm", &bind.token)?;
     f.relay("relay.example.test")?;
+    approve_provider(&mut app)?;
     let relay = app.handle("preview", "")?;
     app.handle("confirm", &relay.token)?;
     f.official_login("user-one", "lin@example.invalid", "Lin")?;
@@ -527,6 +532,7 @@ fn backup_actions_confirm_one_id_and_apply_only_the_previewed_count() -> Result<
     let mut restarted = f.service()?;
     assert_eq!(restarted.snapshot().retention_count, 1);
     f.relay("relay.example.test")?;
+    assert!(restarted.handle("refresh", "")?.provider_trusted);
     let relay = restarted.handle("preview", "")?;
     let next = restarted.handle("confirm", &relay.token)?;
     assert_eq!(next.backup.entries.len(), 1);
@@ -550,6 +556,7 @@ fn automatic_sync_waits_for_stability_and_never_authorizes_a_new_endpoint() -> R
     settle(&mut app);
     assert_eq!(app.snapshot().status, "waiting");
     assert_eq!(fs::read(&f.file)?, original);
+    approve_provider(&mut app)?;
     let p = app.handle("preview", "")?;
     assert_eq!(p.source, "last");
     app.handle("confirm", &p.token)?;
@@ -857,6 +864,7 @@ fn repair_selection_is_scoped_to_the_scan_even_when_both_targets_are_trusted() -
     let binding = app.handle("previewBind", "")?;
     app.handle("confirm", &binding.token)?;
     f.relay("relay.example")?;
+    approve_provider(&mut app)?;
     let relay = app.handle("preview", "")?;
     app.handle("confirm", &relay.token)?;
     app.handle("pause", "")?;
@@ -1029,6 +1037,7 @@ fn trusts_match_exact_provider_records_handle_rename_and_revoke_scope() -> Resul
         "Shared Gateway",
         "https://gw.example.test:8443/team-a/v1",
     )?;
+    approve_provider(&mut app)?;
     let snap_a = app.handle("preview", "")?;
     assert_eq!(snap_a.provider_name, "Shared Gateway");
     assert_eq!(snap_a.endpoint, "https://gw.example.test:8443/team-a/v1");
@@ -1051,6 +1060,7 @@ fn trusts_match_exact_provider_records_handle_rename_and_revoke_scope() -> Resul
         "Renamed Gateway",
         "https://gw.example.test:8443/team-b/v1",
     )?;
+    approve_provider(&mut app)?;
     let snap_b = app.handle("preview", "")?;
     assert!(!snap_b.trusted);
     assert_eq!(snap_b.endpoint, "https://gw.example.test:8443/team-b/v1");
@@ -1204,7 +1214,7 @@ fn trusted_display_survives_rotation_restart_and_partial_claims_until_last_revok
     let mut app = bound_service(&f)?;
     f.official_login("user-two", "two@example.invalid", "Two")?;
     let p = app.handle("preview", "")?;
-    let two = app.handle("confirm", &p.token)?;
+    let two = approve_new_owner(&mut app, &p)?;
     let p = app.handle("previewRule", "follow")?;
     let follow = app.handle("confirm", &p.token)?;
     login_as(&f.home, "user-two", "two@example.invalid", None)?;
@@ -1394,7 +1404,7 @@ fn managed_profiles_fill_multiple_trusts_even_with_shared_email_and_workspace() 
     let f = historical_fixture()?;
     let mut app = f.service()?;
     let preview = app.handle("preview", "")?;
-    let second = app.handle("confirm", &preview.token)?;
+    let second = approve_new_owner(&mut app, &preview)?;
     app.handle("pause", "")?;
     drop(app);
     clear_display_cache(&f)?;
@@ -1449,6 +1459,7 @@ fn managed_profiles_can_resolve_a_trusted_relay_owner_but_cannot_change_it() -> 
     let mut app = bound_service(&f)?;
     let official = app.snapshot().current_trust;
     f.relay("relay.example")?;
+    approve_provider(&mut app)?;
     let preview = app.handle("preview", "")?;
     let relay = app.handle("confirm", &preview.token)?;
     app.handle("revoke", &official)?;
@@ -1796,6 +1807,7 @@ fn relay_display_redacts_known_credentials_encoded_segments_and_preserves_double
         &format!("QA - code:{KEY}"),
         &format!("https://relay.example/api/{KEY}/v1"),
     )?;
+    approve_provider(&mut app)?;
     let snap_raw = app.handle("preview", "")?;
     let serialized_raw = serde_json::to_string(&snap_raw)?;
     assert!(!snap_raw.provider_name.contains(KEY));
@@ -1826,6 +1838,7 @@ fn relay_display_redacts_known_credentials_encoded_segments_and_preserves_double
         "Slash Relay",
         "https://relay.example/team//a/v1",
     )?;
+    approve_provider(&mut app)?;
     let snap_double = app.handle("preview", "")?;
     assert_eq!(snap_double.endpoint, "https://relay.example/team//a/v1");
     let confirmed_double = app.handle("confirm", &snap_double.token)?;
@@ -2050,6 +2063,7 @@ fn settings_failure_after_session_writes_has_distinct_sync_and_repair_receipts()
     drop(lock);
     app.handle("cancel", "")?;
     f.relay("relay.example.test")?;
+    approve_provider(&mut app)?;
     let p = app.handle("preview", "")?;
     let _lock = lock_settings()?;
     let err = app.handle("confirm", &p.token).unwrap_err();
@@ -2066,6 +2080,7 @@ fn failed_retention_save_reports_completed_deletions_and_refreshes_list() -> Res
     let f = Fixture::new()?;
     let mut app = bound_service(&f)?;
     f.relay("relay.example.test")?;
+    approve_provider(&mut app)?;
     let relay = app.handle("preview", "")?;
     app.handle("confirm", &relay.token)?;
     let preview = app.handle("previewRetentionCount", "1")?;
@@ -2093,6 +2108,7 @@ fn retention_cleanup_reports_exact_deleted_count_and_handles_candidate_drift() -
     let bind = app.handle("previewBind", "")?;
     app.handle("confirm", &bind.token)?;
     f.relay("relay.example.test")?;
+    approve_provider(&mut app)?;
     let r = app.handle("preview", "")?;
     app.handle("confirm", &r.token)?;
     f.official_login("user-one", "person@example.invalid", "Lin")?;
@@ -2171,6 +2187,21 @@ fn emit_synthetic_snapshots_for_ts_contract_check() -> Result<()> {
         serde_json::to_string(&redacted)?
     );
 
+    let permissions = Fixture::new()?;
+    let mut target = bound_service(&permissions)?;
+    permissions.relay("contract.example")?;
+    approve_provider(&mut target)?;
+    let p = target.handle("preview", "")?;
+    target.handle("confirm", &p.token)?;
+    permissions.official_login("user-two", "second@example.invalid", "Second")?;
+    target.handle("refresh", "")?;
+    permissions.relay("contract.example")?;
+    let pending = target.handle("refresh", "")?;
+    println!(
+        "SYNTHETIC_SNAPSHOT_TRANSFER={}",
+        serde_json::to_string(&pending)?
+    );
+
     // 3. Obstructed backup storage (Item 6).
     let f2 = Fixture::new()?;
     fs::write(f2.state.join("backups"), b"fixture")?;
@@ -2180,6 +2211,34 @@ fn emit_synthetic_snapshots_for_ts_contract_check() -> Result<()> {
         "SYNTHETIC_SNAPSHOT_BACKUP_ERR={}",
         serde_json::to_string(&app2.snapshot())?
     );
+    Ok(())
+}
+
+fn approve_new_owner(
+    app: &mut Service,
+    p: &suisei::service::Snapshot,
+) -> Result<suisei::service::Snapshot> {
+    assert!(!p.transfers.is_empty() && p.current_trust.is_empty());
+    let owner = app.handle("approveOwnership", &p.token)?;
+    assert!(!owner.trusted && owner.paused && !owner.current_trust.is_empty());
+    let fresh = app.handle("preview", "")?;
+    assert_eq!(fresh.transfers, p.transfers);
+    app.handle("confirmTransfer", &fresh.token)
+}
+
+fn approve_provider(app: &mut Service) -> Result<()> {
+    let snapshot = app.handle("refresh", "")?;
+    let current = snapshot
+        .catalog
+        .providers
+        .iter()
+        .find(|r| r.current)
+        .unwrap();
+    assert!(!current.trusted);
+    let approved = app.handle("trustProvider", &current.key)?;
+    assert!(approved.provider_trusted && !approved.trusted);
+    assert_eq!(approved.paused, snapshot.paused);
+    assert_eq!(approved.trusts, snapshot.trusts);
     Ok(())
 }
 
@@ -2197,6 +2256,7 @@ fn external_directory_switch_resets_context_before_cleanup_even_after_restart() 
         let b = Fixture::new()?;
         let mut other = bound_service(&b)?;
         b.relay("relay.example")?;
+        approve_provider(&mut other)?;
         let p = other.handle("preview", "")?;
         other.handle("confirm", &p.token)?;
         b.official_login("user-one", "person@example.invalid", "First")?;
@@ -2291,6 +2351,7 @@ fn paused_route_uses_the_last_verified_login_and_requires_its_own_consent() -> R
     let f = Fixture::new()?;
     let mut app = bound_service(&f)?;
     f.relay("relay.example")?;
+    approve_provider(&mut app)?;
     let p = app.handle("preview", "")?;
     let trusted = app.handle("confirm", &p.token)?;
     app.handle("pause", "")?;
@@ -2361,6 +2422,7 @@ fn short_credential_and_private_authority_stay_out_of_snapshots_and_settings() -
     app.handle("cancel", "")?;
     f.relay(&format!("{KEY}.relay.example"))?;
     db.execute("UPDATE providers SET name='Private Relay'", [])?;
+    approve_provider(&mut app)?;
     let hidden = app.handle("preview", "")?;
     assert!(hidden.endpoint == "•••" && !serde_json::to_string(&hidden)?.contains(KEY));
     let confirmed = app.handle("confirm", &hidden.token)?;
@@ -2438,6 +2500,7 @@ fn failed_login_save_is_retried_before_reusing_an_api_only_route() -> Result<()>
     let f = Fixture::new()?;
     let mut app = bound_service(&f)?;
     f.relay("relay.example")?;
+    approve_provider(&mut app)?;
     let p = app.handle("preview", "")?;
     let a = app.handle("confirm", &p.token)?;
     app.handle("pause", "")?;

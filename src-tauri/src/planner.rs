@@ -37,6 +37,33 @@ struct IndexRow {
     values: [Option<String>; 3],
 }
 
+// Both the index and each segment can carry an owner. A conflicting header must
+// not be hidden by an already-updated index (or vice versa).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Transfer {
+    pub thread: String,
+    pub from: [String; 2],
+    pub to: [String; 2],
+}
+
+fn record_transfer(
+    changes: &mut BTreeSet<Transfer>,
+    thread: &str,
+    user: Option<&str>,
+    workspace: Option<&str>,
+    fields: &[String; 3],
+) {
+    let from = [user.unwrap_or_default(), workspace.unwrap_or_default()];
+    if from == ["", ""] || from == [fields[1].as_str(), fields[2].as_str()] {
+        return;
+    }
+    changes.insert(Transfer {
+        thread: thread.to_owned(),
+        from: from.map(str::to_owned),
+        to: [fields[1].clone(), fields[2].clone()],
+    });
+}
+
 struct Segment {
     path: PathBuf,
     relative: PathBuf,
@@ -634,6 +661,7 @@ fn build_inner(
     let (mut files, mut row_edits, mut shifts, mut affected) =
         (Vec::new(), Vec::new(), BTreeMap::new(), BTreeSet::new());
     let mut repair_hits: BTreeMap<String, usize> = BTreeMap::new();
+    let mut transfers = BTreeSet::new();
     if let Some(ids) = repair {
         // Repair is byte-local and side-effect free: no ownership migration, rows, or shifts.
         for key in &order {
@@ -678,6 +706,20 @@ fn build_inner(
                     .and_then(Value::as_object_mut)
                     .ok_or_else(|| anyhow!("会话头格式错误"))?;
                 let fields = &wanted[&node.thread];
+                let previous = |key: &str| -> Result<Option<&str>> {
+                    match meta.get(key) {
+                        None | Some(Value::Null) => Ok(None),
+                        Some(Value::String(s)) => Ok(Some(s)),
+                        _ => bail!("identity_unconfirmed"),
+                    }
+                };
+                record_transfer(
+                    &mut transfers,
+                    &node.thread,
+                    previous("creator_user_id")?,
+                    previous("creator_account_id")?,
+                    fields,
+                );
                 meta.insert("model_provider".into(), Value::String(fields[0].clone()));
                 meta.insert("creator_user_id".into(), Value::String(fields[1].clone()));
                 meta.insert(
@@ -733,6 +775,13 @@ fn build_inner(
                 Some(fields[2].clone()),
             ];
             if row.values != after {
+                record_transfer(
+                    &mut transfers,
+                    id,
+                    row.values[1].as_deref(),
+                    row.values[2].as_deref(),
+                    fields,
+                );
                 affected.insert(id.clone());
                 row_edits.push(RowEdit {
                     id: id.clone(),
@@ -759,11 +808,13 @@ fn build_inner(
     row_edits.retain(|edit| !blocked.contains(&groups[&edit.id]));
     shifts.retain(|key, _| !blocked.contains(&groups[&nodes[key].thread]));
     repair_hits.retain(|id, _| !blocked.contains(&groups[id.as_str()]));
+    transfers.retain(|change| !blocked.contains(&groups[&change.thread]));
     let repairs = repair_hits
         .values()
         .try_fold(0usize, |total, &hits| total.checked_add(hits))
         .ok_or_else(|| anyhow!("修复记录数量无效"))?;
     let plan = Plan {
+        transfers,
         files,
         rows: row_edits,
         shifts,

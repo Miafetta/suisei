@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Miafetta/suisei/releases"><img src="https://img.shields.io/badge/Version-0.1.1-2762a8" alt="Source version 0.1.1"></a>
+  <a href="https://github.com/Miafetta/suisei/releases"><img src="https://img.shields.io/badge/Version-0.2.0-2762a8" alt="Source version 0.2.0"></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Windows-x64-0078D4?logo=windows" alt="Windows x64">
   <img src="https://img.shields.io/badge/macOS-ARM64-222222?logo=apple" alt="macOS ARM64">
@@ -27,7 +27,7 @@
 - **Accounts and API providers** lists the Codex accounts and providers Suisei finds in CC Switch. Choose a primary account and see which configuration is active and which targets you trust.
 - **Archived sessions** stay with your primary account by default. You can choose to migrate them along with unarchived sessions.
 - **Migration previews** show the destination account, workspace, API URL and number of affected sessions.
-- **Automatic sync** applies only to trusted targets. You can switch back without approving the same target again, pause sync or revoke trust at any time.
+- **Separate approvals** let you trust an API provider independently of session ownership and transfers between accounts. Auto-sync covers only the scope you approve.
 - **Custom ordering** lets you drag trusted sync targets into your preferred order in Settings. Suisei remembers the order after a restart.
 - **Local backups** are created before Suisei updates sessions. You can review sync history, manage backups and check recovery options after an interruption.
 
@@ -59,17 +59,17 @@ By default, the Windows installer and app are unsigned. The macOS app has an ad-
 1. Make an independent backup of your local sessions. Disable other session sync tools and turn off **Unify Codex session history** in CC Switch.
 2. Add your Codex accounts in CC Switch and select the direct connection you want to use.
 3. In Suisei, go to **Overview** and select **Choose primary account**. Check the account and workspace, then select **Set as primary**. Your login stays the same and auto-sync remains paused.
-4. Select **Review sync target**. Check the active account or API provider, archive rule and affected sessions. Select **Trust and sync** to approve the target. If no sessions need to move, select **Trust and enable auto-sync**.
+4. For a third-party API, verify the provider and direct endpoint, then select **Trust provider**. Select **Review sync target** and check session ownership, the archive rule and affected sessions.
 
 To change your primary account, open **Accounts and API providers** in **Settings**. Only Codex accounts whose identity Suisei can verify are eligible. After a change, return to Overview to review the sync target.
 
 ### Switch accounts or providers
 
 1. Switch accounts or API providers in CC Switch. Suisei supports direct connections it can verify. Proxy takeover, aggregated routing and failover are unsupported.
-2. For a new target, select **Review sync target** in Suisei. Verify the account, workspace and API URL. If sessions are waiting to move, review the scope and select **Trust and sync**.
+2. In Suisei, check the session owner and workspace. If you see **Approve ownership only**, save the owner and open **Review sync target** again. Check the transfer directions and session counts, tick the approval box and confirm the sync.
 3. When Suisei shows **Sessions are up to date**, return to your project in Codex and open the original conversation. If you still see old content, reopen the session. With the default archive rule, switch back to your primary account to view archives.
 
-With only an API key, Suisei assigns unarchived sessions to the last verified OpenAI account, or to your primary account if none is on record. Changing only the key may leave existing trust in place. See the [usage guide](USAGE.md).
+With only an API key, sessions default to the last verified OpenAI account, or to your primary account if none is on record. The same API provider stays trusted when you switch accounts. A new owner needs separate approval. Review the connection again after changing the key or endpoint. See the [usage guide](USAGE.md).
 
 ## Privacy
 

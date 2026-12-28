@@ -243,7 +243,7 @@ fn ordering_only_permutes_existing_grants_and_survives_restart() -> Result<()> {
     for user in ["user-two", "user-three"] {
         login(&f.home, user)?;
         let p = app.handle("preview", "")?;
-        app.handle("confirm", &p.token)?;
+        approve_new_owner(&mut app, &p)?;
     }
     let s = app.snapshot();
     let before: Vec<_> = s.trusts.iter().map(|x| x.id.clone()).collect();
@@ -332,6 +332,7 @@ fn first_api_rule_review_requires_fresh_explicit_approval() -> Result<()> {
     let file = fs::read(&f.file)?;
     let saved = app.handle("selectPrimary", account)?;
     assert!(saved.paused && !saved.trusted && saved.trusts.is_empty());
+    approve_provider(&mut app)?;
     let first = app.handle("preview", "")?;
     let second = app.handle("previewRule", "follow")?;
     assert!(second.follow_archived && second.paused && !second.trusted);

@@ -92,7 +92,7 @@ function parseEntry(entry: TrustEntry, state: WireSnapshot, t: Translate): Trust
     endpointNote,
     account: active || provider === 'openai' ? account : '',
     primary: provider === 'openai' && Boolean(active && active === state.primary),
-    needsOwner: false,
+    needsOwner: provider === 'custom' && state.providerTrusted !== undefined,
     needsWorkspace: false,
     needsRule: false,
     workspace: workspaceId(active),

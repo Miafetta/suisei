@@ -44,6 +44,7 @@ pub struct Environment {
     pub provider_name: Option<String>,
     pub endpoint: String,
     pub endpoint_display: String,
+    pub(crate) api_revision: String,
     pub managed_account_id: Option<String>,
     pub login: Option<Identity>,
     pub email: Option<String>,
@@ -79,6 +80,8 @@ pub struct RowEdit {
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct Plan {
+    #[serde(skip)]
+    pub(crate) transfers: std::collections::BTreeSet<planner::Transfer>,
     pub files: Vec<FileEdit>,
     pub rows: Vec<RowEdit>,
     pub shifts: BTreeMap<String, i64>,

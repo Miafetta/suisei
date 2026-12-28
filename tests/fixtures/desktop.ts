@@ -111,6 +111,25 @@ export async function desktop(page: Page, overrides: Partial<WireSnapshot> = {})
           }
           if (action === 'autostart') state.autostart = value === 'true'
           if (action === 'enableWrites') state.writable = true
+          if (action === 'trustProvider' || action === 'revokeProvider') {
+            const api = state.catalog?.providers.find(p => p.key === value)
+            if (!api || !state.writable || (action === 'trustProvider' && !api.current)) throw Error('target_changed')
+            api.trusted = action === 'trustProvider'
+            api.authorized = false
+            if (api.current) Object.assign(state, {providerTrusted:api.trusted,currentTrust:'',trusted:false})
+          }
+          if (action === 'revokeTransfers') {
+            const row = state.trusts.find(t => t.id === value && t.transferCount)
+            if (!row) throw Error('trust_not_found')
+            row.transferCount = 0
+            if (value === state.currentTrust) state.paused = true
+          }
+          if (action === 'approveOwnership') {
+            if (!state.token || state.token !== value || !state.transfers?.length || state.currentTrust) throw Error('preview_changed')
+            Object.assign(state,{status:'paused',paused:true,token:'',currentTrust:'approved',message:'ownership_saved'})
+            const api = state.catalog?.providers.find(p => p.current)
+            if (api) api.authorized = true
+          }
           if (action === 'selectPrimary') {
             const next = state.catalog?.accounts.find(a => a.key === value && a.selectable && !a.primary)
             if (!next || !state.writable) throw Error('Invalid account')
@@ -137,7 +156,9 @@ export async function desktop(page: Page, overrides: Partial<WireSnapshot> = {})
           }
           if (action === 'cancel') state.token = ''
           if (action === 'language') state.language = value as WireSnapshot['language']
-          if (action === 'confirm') {
+          if (action === 'confirm' || action === 'confirmTransfer') {
+            if (Boolean(state.transfers?.length) !== (action === 'confirmTransfer')) throw Error('transfer_required')
+            if (state.transfers) state.transfers = []
             if (value !== state.token || !state.token) throw Error('Stale token')
             Object.assign(state, {followArchived:proposedRule,trusted: true, paused:false, status: 'synced', token: '', threads: 0, archives:0, files: 0, rows: 0, busy: 0})
           }

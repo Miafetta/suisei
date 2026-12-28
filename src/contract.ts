@@ -12,7 +12,7 @@ export type ControlAction = 'status' | 'refresh' | 'pause' | 'resume' | 'preview
   'previewRule' | 'confirm' | 'cancel' | 'sessions' | 'cancelScan' | 'previewRepair' | 'repair' | 'revoke' | 'recover' |
   'previewRetention' | 'previewRetentionCount' | 'retention' | 'previewDeleteBackup' | 'deleteBackup' | 'revealBackup' |
   'language' | 'enableWrites' | 'autostart' | 'pickHome' | 'pickCc' | 'resetPaths' | 'confirmPaths' |
-  'selectPrimary' | 'orderTrusts'
+  'selectPrimary' | 'orderTrusts' | 'trustProvider' | 'revokeProvider' | 'confirmTransfer' | 'approveOwnership' | 'revokeTransfers'
 
 export interface AccountChoice {
   key: string
@@ -31,11 +31,20 @@ export interface ApiChoice {
   current: boolean
   trusted: boolean
   available: boolean
+  authorized?: boolean
+}
+
+export interface TransferReview {
+  from: string
+  to: string
+  count: number
+  reusable: boolean
 }
 export interface Catalog {
   accounts: AccountChoice[]
   providers: ApiChoice[]
   incomplete: boolean
+  migrationFailed?: boolean
 }
 
 export interface SessionEntry {
@@ -44,6 +53,7 @@ export interface SessionEntry {
 }
 
 export interface TrustEntry extends SessionEntry {
+  transferCount?: number
   provider?: '' | 'openai' | 'custom'
   providerName?: string
   endpoint?: string
@@ -120,6 +130,8 @@ export interface WireSnapshot {
   source: '' | 'current' | 'last' | 'primary'
   followArchived: boolean
   trusted: boolean
+  providerTrusted?: boolean
+  transfers?: TransferReview[]
   currentTrust: string
   threads: number
   archives: number
@@ -209,6 +221,7 @@ const isSessionList = (value: unknown): value is SessionEntry[] =>
 const isTrustList = (value: unknown): value is TrustEntry[] =>
   Array.isArray(value) && value.every(item =>
     isRecord(item) && isText(item.id) && isText(item.title) &&
+    (item.transferCount === undefined || isCount(item.transferCount)) &&
     (item.provider === undefined || isOneOf(providers, item.provider)) &&
     (item.providerName === undefined || isText(item.providerName)) &&
     (item.endpoint === undefined || isText(item.endpoint)) &&
@@ -229,6 +242,7 @@ const isProfileList = (value: unknown, ids: readonly string[]): value is Profile
 
 function isCatalog(value: unknown): value is Catalog {
   if (!isRecord(value) || !isFlag(value.incomplete) || !Array.isArray(value.accounts) || !Array.isArray(value.providers)) return false
+  if (value.migrationFailed !== undefined && !isFlag(value.migrationFailed)) return false
   const seen = new Set<string>()
   const valid = (row: unknown): row is Record<string, unknown> => {
     if (!isRecord(row) || !isText(row.key) || !/^[a-zA-Z0-9_-]{43}$/.test(row.key) || seen.has(row.key)) return false
@@ -237,7 +251,8 @@ function isCatalog(value: unknown): value is Catalog {
   }
   return value.accounts.every(row => valid(row) && isText(row.label) && isText(row.email) &&
     isFlag(row.primary) && isFlag(row.selectable) && (!row.selectable || Boolean(row.label))) &&
-    value.providers.every(row => valid(row) && isText(row.endpoint) && isFlag(row.available)) &&
+    value.providers.every(row => valid(row) && isText(row.endpoint) && isFlag(row.available) &&
+      (row.authorized === undefined || (isFlag(row.authorized) && (!row.authorized || row.trusted)))) &&
     value.accounts.filter(row => row.primary).length <= 1 &&
     [...value.accounts, ...value.providers].filter(row => row.current).length <= 1
 }
@@ -250,7 +265,12 @@ export function isSnapshot(value: unknown): value is WireSnapshot {
   const paths = value.pathChange
   if (paths !== undefined && (!isRecord(paths) || !isText(paths.home) || !isText(paths.cc) ||
       !isText(paths.previousSqlite) || !isText(paths.sqlite) || !isText(value.token) || !value.token.trim())) return false
+  if (value.providerTrusted !== undefined && !isFlag(value.providerTrusted)) return false
+  if (value.transfers !== undefined && (!Array.isArray(value.transfers) || !value.transfers.every(pair =>
+    isRecord(pair) && isText(pair.from) && isText(pair.to) && pair.to && isCount(pair.count) && pair.count > 0 &&
+    isFlag(pair.reusable) && (!pair.reusable || pair.from)))) return false
   const profileIds = [
+    ...(value.transfers ?? []).flatMap((pair: TransferReview) => [pair.from, pair.to]),
     value.primary, value.login, value.active,
     ...value.trusts.flatMap(item => [item.primary, item.active]),
   ].filter((id): id is string => isText(id) && id.length > 0)

@@ -21,6 +21,7 @@ pub struct ApiChoice {
     pub current: bool,
     pub trusted: bool,
     pub available: bool,
+    pub authorized: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -28,6 +29,8 @@ pub struct Catalog {
     pub accounts: Vec<AccountChoice>,
     pub providers: Vec<ApiChoice>,
     pub incomplete: bool,
+    #[serde(default, rename = "migrationFailed")]
+    pub migration_failed: bool,
 }
 impl std::fmt::Debug for Catalog {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -109,7 +112,9 @@ impl Service {
             self.managed_stamp = stamp;
             self.update_trusted_profiles();
         }
+        let migration_failed = self.reconcile_api().is_err();
         self.snapshot.catalog = self.build_catalog();
+        self.snapshot.catalog.migration_failed = migration_failed;
     }
 
     // Only match the exact provider, endpoint, archive rule and both full identities.
@@ -138,10 +143,14 @@ impl Service {
             &row.endpoint,
             &target,
         );
-        self.settings.trusts.iter().any(|item| item.id == id)
+        let key = permissions::row_key(&paths.scope(), row);
+        self.settings
+            .trusts
+            .iter()
+            .any(|item| item.id == id && item.api == key)
     }
 
-    fn preference_paths(&self) -> Result<Paths> {
+    pub(super) fn preference_paths(&self) -> Result<Paths> {
         environment::preference_paths(
             &self.user_home,
             self.settings.home.as_deref(),
@@ -261,14 +270,23 @@ impl Service {
             .filter(|p| p.provider == "custom")
         {
             let current = env.is_some_and(|e| {
-                e.provider == "custom" && e.provider_id == r.provider_id && e.endpoint == r.endpoint
+                e.provider == "custom"
+                    && e.provider_id == r.provider_id
+                    && e.endpoint == r.endpoint
+                    && e.api_revision == r.api_revision
             });
-            let trusted = paths
-                .as_ref()
-                .zip(active)
-                .is_some_and(|(paths, id)| self.catalog_trust(paths, r, id));
+            let key = permissions::row_key(&scope, r);
+            let trusted = key
+                .as_deref()
+                .is_some_and(|k| self.settings.provider_allowed(k));
+            let authorized = trusted
+                && paths
+                    .as_ref()
+                    .zip(active)
+                    .is_some_and(|(paths, id)| self.catalog_trust(paths, r, id));
             catalog.providers.push(ApiChoice {
-                key: state::sha(&[b"api-choice", r.provider_id.as_bytes()]),
+                key: self.api_choice(key.as_deref().unwrap_or(&r.provider_id)),
+                authorized,
                 name: r.provider_name.clone().unwrap_or_default(),
                 endpoint: r.endpoint_display.clone(),
                 current,
