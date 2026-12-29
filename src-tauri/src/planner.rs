@@ -37,33 +37,6 @@ struct IndexRow {
     values: [Option<String>; 3],
 }
 
-// Both the index and each segment can carry an owner. A conflicting header must
-// not be hidden by an already-updated index (or vice versa).
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Transfer {
-    pub thread: String,
-    pub from: [String; 2],
-    pub to: [String; 2],
-}
-
-fn record_transfer(
-    changes: &mut BTreeSet<Transfer>,
-    thread: &str,
-    user: Option<&str>,
-    workspace: Option<&str>,
-    fields: &[String; 3],
-) {
-    let from = [user.unwrap_or_default(), workspace.unwrap_or_default()];
-    if from == ["", ""] || from == [fields[1].as_str(), fields[2].as_str()] {
-        return;
-    }
-    changes.insert(Transfer {
-        thread: thread.to_owned(),
-        from: from.map(str::to_owned),
-        to: [fields[1].clone(), fields[2].clone()],
-    });
-}
-
 struct Segment {
     path: PathBuf,
     relative: PathBuf,
@@ -359,19 +332,18 @@ fn topological(nodes: &BTreeMap<String, Segment>) -> Result<Vec<String>> {
     Ok(order)
 }
 
-fn target_fields(archived: bool, target: &Target) -> [String; 3] {
-    if archived && !target.follow_archived {
-        [
-            "openai".into(),
-            target.primary.user.clone(),
-            target.primary.account.clone(),
-        ]
-    } else {
-        [
-            target.provider.clone(),
-            target.active.user.clone(),
-            target.active.account.clone(),
-        ]
+fn target_fields(archived: bool, target: &Target) -> (&'static str, Option<&crate::Identity>) {
+    let fixed = archived && !target.follow_archived;
+    match &target.accounts {
+        Some(accounts) => (
+            "openai",
+            Some(if fixed {
+                &accounts.primary
+            } else {
+                &accounts.active
+            }),
+        ),
+        None => (if fixed { "openai" } else { "custom" }, None),
     }
 }
 
@@ -638,10 +610,14 @@ fn build_inner(
     repair: Option<&BTreeSet<String>>,
     progress: Option<&dyn Fn(usize, usize)>,
 ) -> Result<Plan> {
-    ensure!(
-        matches!(target.provider.as_str(), "openai" | "custom"),
-        "发现其他供应商，已停止"
-    );
+    if let Some(accounts) = &target.accounts {
+        for id in [&accounts.primary, &accounts.active] {
+            ensure!(
+                !id.user.is_empty() && !id.account.is_empty(),
+                "identity_unconfirmed"
+            );
+        }
+    }
     let rows = read_index(db)?;
     let total_sessions = rows.len();
     if let Some(report) = progress {
@@ -661,7 +637,6 @@ fn build_inner(
     let (mut files, mut row_edits, mut shifts, mut affected) =
         (Vec::new(), Vec::new(), BTreeMap::new(), BTreeSet::new());
     let mut repair_hits: BTreeMap<String, usize> = BTreeMap::new();
-    let mut transfers = BTreeSet::new();
     if let Some(ids) = repair {
         // Repair is byte-local and side-effect free: no ownership migration, rows, or shifts.
         for key in &order {
@@ -693,10 +668,6 @@ fn build_inner(
             });
         }
     } else {
-        let wanted: BTreeMap<String, [String; 3]> = rows
-            .iter()
-            .map(|(id, row)| (id.clone(), target_fields(row.archived, target)))
-            .collect();
         for key in &order {
             let node = &nodes[key];
             let mut header = node.header.clone();
@@ -705,28 +676,22 @@ fn build_inner(
                     .get_mut("payload")
                     .and_then(Value::as_object_mut)
                     .ok_or_else(|| anyhow!("会话头格式错误"))?;
-                let fields = &wanted[&node.thread];
-                let previous = |key: &str| -> Result<Option<&str>> {
-                    match meta.get(key) {
-                        None | Some(Value::Null) => Ok(None),
-                        Some(Value::String(s)) => Ok(Some(s)),
-                        _ => bail!("identity_unconfirmed"),
-                    }
-                };
-                record_transfer(
-                    &mut transfers,
-                    &node.thread,
-                    previous("creator_user_id")?,
-                    previous("creator_account_id")?,
-                    fields,
-                );
-                meta.insert("model_provider".into(), Value::String(fields[0].clone()));
-                meta.insert("creator_user_id".into(), Value::String(fields[1].clone()));
-                meta.insert(
-                    "creator_account_id".into(),
-                    Value::String(fields[2].clone()),
-                );
-                meta.insert("account_scoped".into(), Value::Bool(true));
+                let (provider, owner) = target_fields(rows[&node.thread].archived, target);
+                meta.insert("model_provider".into(), Value::String(provider.into()));
+                for key in ["creator_user_id", "creator_account_id"] {
+                    ensure!(
+                        meta.get(key).is_none_or(|v| v.is_null() || v.is_string()),
+                        "identity_unconfirmed"
+                    );
+                }
+                if let Some(owner) = owner {
+                    meta.insert("creator_user_id".into(), Value::String(owner.user.clone()));
+                    meta.insert(
+                        "creator_account_id".into(),
+                        Value::String(owner.account.clone()),
+                    );
+                    meta.insert("account_scoped".into(), Value::Bool(true));
+                }
                 if let Some(parent) = &node.parent {
                     let delta = shifts.get(parent).copied().unwrap_or(0);
                     if delta != 0 {
@@ -768,20 +733,14 @@ fn build_inner(
             });
         }
         for (id, row) in &rows {
-            let fields = &wanted[id];
-            let after = [
-                Some(fields[0].clone()),
-                Some(fields[1].clone()),
-                Some(fields[2].clone()),
-            ];
+            let (provider, owner) = target_fields(row.archived, target);
+            let mut after = row.values.clone();
+            after[0] = Some(provider.into());
+            if let Some(owner) = owner {
+                after[1] = Some(owner.user.clone());
+                after[2] = Some(owner.account.clone());
+            }
             if row.values != after {
-                record_transfer(
-                    &mut transfers,
-                    id,
-                    row.values[1].as_deref(),
-                    row.values[2].as_deref(),
-                    fields,
-                );
                 affected.insert(id.clone());
                 row_edits.push(RowEdit {
                     id: id.clone(),
@@ -808,13 +767,11 @@ fn build_inner(
     row_edits.retain(|edit| !blocked.contains(&groups[&edit.id]));
     shifts.retain(|key, _| !blocked.contains(&groups[&nodes[key].thread]));
     repair_hits.retain(|id, _| !blocked.contains(&groups[id.as_str()]));
-    transfers.retain(|change| !blocked.contains(&groups[&change.thread]));
     let repairs = repair_hits
         .values()
         .try_fold(0usize, |total, &hits| total.checked_add(hits))
         .ok_or_else(|| anyhow!("修复记录数量无效"))?;
     let plan = Plan {
-        transfers,
         files,
         rows: row_edits,
         shifts,
@@ -999,9 +956,10 @@ mod tests {
 
     fn target(follow_archived: bool) -> Target {
         Target {
-            provider: "custom".into(),
-            primary: identity(MAIN),
-            active: identity(OTHER),
+            accounts: Some(crate::Accounts {
+                primary: identity(MAIN),
+                active: identity(OTHER),
+            }),
             follow_archived,
         }
     }
@@ -1121,6 +1079,21 @@ mod tests {
     }
 
     #[test]
+    fn relay_rejects_malformed_creator_fields_without_rewriting_them() {
+        let (_dir, home, db) = setup();
+        add(&db, "aaa", false, "openai", None);
+        let h = header("aaa", "openai", json!({"creator_user_id": 42}), None);
+        let file = write_file(&home, false, "rollout-aaa.jsonl", &h);
+        let relay = Target {
+            accounts: None,
+            follow_archived: false,
+        };
+        let error = build(&paths(&home), &db, &relay, &BTreeSet::new(), None).unwrap_err();
+        assert_eq!(error.to_string(), "identity_unconfirmed");
+        assert_eq!(fs::read(file).unwrap(), h);
+    }
+
+    #[test]
     fn plan_is_deterministic_and_counts_changed_threads_once() {
         let (_dir, home, db) = setup();
         add(&db, "aaa", false, "custom", None);
@@ -1205,7 +1178,7 @@ mod tests {
         assert_eq!(
             plan.rows[0].after,
             [
-                Some("custom".to_owned()),
+                Some("openai".to_owned()),
                 Some(OTHER.0.to_owned()),
                 Some(OTHER.1.to_owned())
             ]
@@ -1224,7 +1197,7 @@ mod tests {
             .find(|edit| edit.thread == "bbb")
             .map(after_payload)
             .unwrap();
-        assert_eq!(payload["model_provider"], "custom");
+        assert_eq!(payload["model_provider"], "openai");
         assert_eq!(payload["creator_user_id"], OTHER.0);
         assert_eq!(payload["creator_account_id"], OTHER.1);
         assert_eq!(
@@ -1235,7 +1208,7 @@ mod tests {
                 .unwrap()
                 .after,
             [
-                Some("custom".to_owned()),
+                Some("openai".to_owned()),
                 Some(OTHER.0.to_owned()),
                 Some(OTHER.1.to_owned())
             ]

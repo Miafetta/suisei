@@ -135,7 +135,7 @@ const home = computed<HomeContent>(() => {
 
   const setupMessage = messageText(state.message, tt)
   const setupIssue = Boolean(setupMessage) && !['primary_required', 'api_trusted', 'api_revoked'].includes(state.message)
-  if (state.status === 'setup' || !state.primary) {
+  if (state.provider !== 'custom' && (state.status === 'setup' || !state.primary)) {
     if (state.primary) {
       return { art: 'conflict', title: tt('status.setup'), hint: setupIssue ? setupMessage : tt('hint.setup'), actions: [refresh()] }
     }
@@ -167,14 +167,8 @@ const home = computed<HomeContent>(() => {
     return { art: 'confirm', title: tt('api.review'), hint: tt('api.required'),
       actions: current ? [{ kind: 'provider', label: tt('api.review'), icon: ShieldCheck, primary: true }] : [refresh()] }
   }
-  if (state.transfers?.length && !state.currentTrust) {
-    return { art: 'confirm', title: tt('owner.review'), hint: tt('owner.note'), actions: [viewPreview()] }
-  }
-  if (state.transfers?.length) {
-    return { art: 'confirm', title: tt('transfer.title'), hint: tt(state.message === 'ownership_saved' ? 'owner.saved' : 'transfer.hint'), actions: [viewPreview()] }
-  }
   if (state.provider === 'custom' && state.providerTrusted && !state.trusted) {
-    return { art: 'confirm', title: tt('api.ownerTitle'), hint: tt('api.ownerHint'), actions: [viewPreview()] }
+    return { art: 'confirm', title: tt('api.syncTitle'), hint: tt('api.syncHint'), actions: [viewPreview()] }
   }
   if (!state.trusted) {
     // Rust may report an untrusted target as waiting, paused or confirm; none may resume directly.
@@ -228,7 +222,7 @@ function accountLines(snapshot: WireSnapshot, id: string, fallback: string) {
 const routes = computed<RouteRow[]>(() => {
   const state = s.value
   const tt = props.t
-  if (!state.primary) {
+  if (!state.primary && state.provider !== 'custom') {
     return [{
       key: 'official-login', icon: UserRound, title: tt('identity.current'), sub: '',
       ...accountLines(state, state.login, tt('identity.none')),
@@ -238,16 +232,15 @@ const routes = computed<RouteRow[]>(() => {
   }
 
   const route = destinations(state, tt)
-  const activeSub = state.source === 'last'
-    ? tt('identity.last')
-    : state.source === 'primary' ? tt('identity.primary') : tt('home.follow')
-  const archiveSub = state.followArchived ? tt('routes.follow') : tt('routes.fixed')
+  const relay = state.provider === 'custom'
+  const activeSub = relay ? '' : tt('home.follow')
+  const archiveSub = state.followArchived ? tt('routes.follow') : relay ? '' : tt('routes.fixed')
 
   return [
     {
       key: 'active', icon: MessageCircle, title: tt('routes.active'), sub: activeSub,
       workspace: route.active.workspace,
-      ...accountLines(state, route.active.id, tt('identity.unknown')),
+      ...accountLines(state, route.active.id, tt(relay ? 'routes.preserve' : 'identity.unknown')),
       providerKind: route.active.provider || null,
       providerLabel: route.active.provider ? route.active.route : '',
       detail: route.active.provider === 'custom' ? route.active.endpoint : '',
@@ -255,12 +248,10 @@ const routes = computed<RouteRow[]>(() => {
     {
       key: 'archive', icon: Archive, title: tt('routes.archive'), sub: archiveSub,
       workspace: route.archive.workspace,
-      ...accountLines(state, route.archive.id, tt('identity.unknown')),
+      ...accountLines(state, route.archive.id, tt(relay ? 'routes.preserve' : 'identity.unknown')),
       providerKind: route.archive.provider || null,
-      providerLabel: route.archive.pinned && state.provider === 'custom'
-        ? route.archive.route
-        : (route.archive.provider === 'custom' && state.followArchived ? route.archive.route : ''),
-      detail: route.archive.provider === 'custom' && state.followArchived ? route.active.endpoint : '',
+      providerLabel: relay ? route.archive.route : '',
+      detail: route.archive.provider === 'custom' ? route.active.endpoint : '',
     },
   ]
 })
@@ -327,8 +318,9 @@ async function confirmWrites() {
         </div>
       </div>
 
-      <section v-if="(s.primary || s.login) && (s.provider || s.status !== 'error')" class="routes">
-        <h2 v-if="s.primary">{{ !s.trusted && s.provider && s.status !== 'recovery' && s.backup.recovery === 'none' ? t('home.destinationsNext') : t('routes.label') }}</h2>
+      <section v-if="(s.primary || s.login || s.provider === 'custom') && (s.provider || s.status !== 'error')" class="routes">
+        <h2 v-if="s.provider === 'custom'">{{ t('preview.target') }}</h2>
+        <h2 v-else-if="s.primary">{{ !s.trusted && s.provider && s.status !== 'recovery' && s.backup.recovery === 'none' ? t('home.destinationsNext') : t('routes.label') }}</h2>
         <div class="panel">
           <div v-for="row in routes" :key="row.key" class="row">
             <span class="tile">

@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Miafetta/suisei/releases"><img src="https://img.shields.io/badge/Version-0.2.0-2762a8" alt="Source version 0.2.0"></a>
+  <a href="https://github.com/Miafetta/suisei/releases"><img src="https://img.shields.io/badge/Version-0.3.0-2762a8" alt="Source version 0.3.0"></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Windows-x64-0078D4?logo=windows" alt="Windows x64">
   <img src="https://img.shields.io/badge/macOS-ARM64-222222?logo=apple" alt="macOS ARM64">
@@ -23,11 +23,11 @@
 
 ## Features
 
-- **Session migration** covers all projects on this computer. Unarchived sessions move to the active account as a group. You can’t select individual sessions.
+- **Session migration** covers all projects on this computer. With OpenAI, unarchived sessions follow the active account and workspace. With a relay, each session keeps its existing owner.
 - **Accounts and API providers** lists the Codex accounts and providers Suisei finds in CC Switch. Choose a primary account and see which configuration is active and which targets you trust.
-- **Archived sessions** stay with your primary account by default. You can choose to migrate them along with unarchived sessions.
+- **Archived sessions** use OpenAI by default. You can also have them follow unarchived sessions.
 - **Migration previews** show the destination account, workspace, API URL and number of affected sessions.
-- **Separate approvals** let you trust an API provider independently of session ownership and transfers between accounts. Auto-sync covers only the scope you approve.
+- **Trusted sync targets** accept sessions from any source. Approve your API provider and its sync target separately.
 - **Custom ordering** lets you drag trusted sync targets into your preferred order in Settings. Suisei remembers the order after a restart.
 - **Local backups** are created before Suisei updates sessions. You can review sync history, manage backups and check recovery options after an interruption.
 
@@ -52,24 +52,24 @@ By default, the Windows installer and app are unsigned. The macOS app has an ad-
 
 ## Quick start
 
-### Set up your primary account
+### Set up sync
 
-> On macOS, Suisei starts in read-only mode by default. Select **Allow changes…** in **Overview** before setting up your primary account.
+> On macOS, Suisei starts in read-only mode by default. Select **Allow changes…** in **Overview** before setting up sync.
 
 1. Make an independent backup of your local sessions. Disable other session sync tools and turn off **Unify Codex session history** in CC Switch.
-2. Add your Codex accounts in CC Switch and select the direct connection you want to use.
-3. In Suisei, go to **Overview** and select **Choose primary account**. Check the account and workspace, then select **Set as primary**. Your login stays the same and auto-sync remains paused.
-4. For a third-party API, verify the provider and direct endpoint, then select **Trust provider**. Select **Review sync target** and check session ownership, the archive rule and affected sessions.
+2. Select a direct connection in CC Switch.
+3. For OpenAI, open **Overview**, select **Choose primary account**, check the account and workspace, then select **Set as primary**. For a relay, verify the provider and endpoint and select **Trust provider**. A relay works without an OpenAI login or a primary account.
+4. Select **Review sync target** and check the archive rule and affected sessions before approving sync.
 
-To change your primary account, open **Accounts and API providers** in **Settings**. Only Codex accounts whose identity Suisei can verify are eligible. After a change, return to Overview to review the sync target.
+To change your primary account, open **Accounts and API providers** in **Settings**. This only affects OpenAI sync.
 
 ### Switch accounts or providers
 
 1. Switch accounts or API providers in CC Switch. Suisei supports direct connections it can verify. Proxy takeover, aggregated routing and failover are unsupported.
-2. In Suisei, check the session owner and workspace. If you see **Approve ownership only**, save the owner and open **Review sync target** again. Check the transfer directions and session counts, tick the approval box and confirm the sync.
-3. When Suisei shows **Sessions are up to date**, return to your project in Codex and open the original conversation. If you still see old content, reopen the session. With the default archive rule, switch back to your primary account to view archives.
+2. When auto-sync is on, Suisei syncs directly to trusted targets. Review new targets before syncing. A new key or endpoint requires a new approval.
+3. When Suisei shows **Sessions are up to date**, return to your project in Codex and open the original conversation. Reopen the session if it still shows old content.
 
-With only an API key, sessions default to the last verified OpenAI account, or to your primary account if none is on record. The same API provider stays trusted when you switch accounts. A new owner needs separate approval. Review the connection again after changing the key or endpoint. See the [usage guide](USAGE.md).
+Relay sync changes the provider and preserves the ownership recorded in each file and index row. It cannot recover ownership overwritten by an earlier sync. See the [usage guide](USAGE.md).
 
 ## Privacy
 

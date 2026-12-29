@@ -130,18 +130,14 @@ impl Service {
         if self.settings.trusts.is_empty() {
             return false;
         }
-        let target = Target {
-            primary: primary.clone(),
-            active: active.clone(),
-            provider: row.provider.clone(),
-            follow_archived: self.settings.follow_archived,
-        };
         let id = trust_id_with_canonical(
             paths,
             &row.provider,
             &row.provider_id,
             &row.endpoint,
-            &target,
+            primary,
+            active,
+            self.settings.follow_archived,
         );
         let key = permissions::row_key(&paths.scope(), row);
         self.settings
@@ -259,10 +255,6 @@ impl Service {
                 ..Default::default()
             });
         }
-        let active = env
-            .and_then(|e| e.login.as_ref())
-            .or(self.settings.last.as_ref())
-            .or(primary);
         for r in self
             .inventory
             .records
@@ -280,10 +272,13 @@ impl Service {
                 .as_deref()
                 .is_some_and(|k| self.settings.provider_allowed(k));
             let authorized = trusted
-                && paths
-                    .as_ref()
-                    .zip(active)
-                    .is_some_and(|(paths, id)| self.catalog_trust(paths, r, id));
+                && key.as_deref().is_some_and(|k| {
+                    let id = permissions::relay_id(k, self.settings.follow_archived);
+                    self.settings
+                        .trusts
+                        .iter()
+                        .any(|t| t.id == id && t.api.as_deref() == Some(k))
+                });
             catalog.providers.push(ApiChoice {
                 key: self.api_choice(key.as_deref().unwrap_or(&r.provider_id)),
                 authorized,
@@ -368,7 +363,9 @@ impl Service {
         let mut next = self.settings.clone();
         next.directory_scope = Some(scope);
         next.primary = Some(identity);
-        next.paused = true;
+        if !env.is_some_and(|e| e.provider == "custom") {
+            next.paused = true;
+        }
         state::save(&self.app_dir, &next)?;
         self.settings = next;
         self.backup = info;

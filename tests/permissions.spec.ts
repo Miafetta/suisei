@@ -5,17 +5,13 @@ import {desktop} from './fixtures/desktop'
 test.use({reducedMotion:'reduce', viewport:{width:540,height:480}})
 
 const primary = 'user-First1 · ws-Archi1'
-const active = 'user-Second · ws-Studi2'
 const provider = {key:'P'.repeat(43),name:'Tide API',endpoint:'https://tide.example/v1',
   available:true,current:true,trusted:false,authorized:false}
-const pair = {from:primary,to:active,count:14,reusable:true}
 const apiState:WireSnapshot = {
-  ...emptySnapshot, primary, active, login:'', provider:'custom', providerName:provider.name,
-  endpoint:provider.endpoint,source:'last',status:'paused',paused:true,writable:true,language:'zh',
-  trusted:false,providerTrusted:false,threads:14,files:14,rows:14,transfers:[],
-  profiles:[{id:primary,name:'Lin',email:'lin@example.invalid'},{id:active,name:'Mei',email:'mei@example.invalid'}],
+  ...emptySnapshot, provider:'custom', providerName:provider.name,
+  endpoint:provider.endpoint,status:'paused',paused:true,writable:true,language:'zh',
+  trusted:false,providerTrusted:false,threads:14,files:14,rows:14,
   catalog:{accounts:[],providers:[provider],incomplete:false},
-  trusts:[{id:'original',title:'',provider:'openai',active:primary,primary,rule:'fixed'}],
 }
 const trusted = {...apiState,providerTrusted:true,catalog:{accounts:[],providers:[{...provider,trusted:true}],incomplete:false}}
 const commands = (page:Page) => page.evaluate(() => (window as any).calls.filter((s:string) => !s.startsWith('status/')))
@@ -37,14 +33,14 @@ async function openSettings(page:Page,title:string) {
   await page.getByRole('button',{name:new RegExp(title)}).first().click()
 }
 
-test('api approval has no sync side effects and ownership is a separate action',async({page},info)=>{
+test('api approval has no sync side effects and sync authorization is a separate action',async({page},info)=>{
   await desktop(page,apiState)
   await page.getByRole('button',{name:'核对 API 服务商'}).click()
   await expect(page.getByRole('dialog')).toContainText('不会迁移会话')
   await fits(page)
   await page.screenshot({path:info.outputPath('approval.png')})
   await primaryButton(page).click()
-  await expect(page.getByText('确认会话归属')).toBeVisible()
+  await expect(page.getByText('确认中转站同步目标')).toBeVisible()
   expect(await commands(page)).toEqual(['trustProvider/'+provider.key])
   await page.getByRole('button',{name:'查看同步目标'}).click()
   await expect(primaryButton(page)).toHaveText('授权并同步')
@@ -53,7 +49,7 @@ test('api approval has no sync side effects and ownership is a separate action',
   expect(await commands(page)).toEqual(['trustProvider/'+provider.key,'preview/','confirm/once'])
 })
 
-test('api directory can show a trusted provider for a different owner and revoke separately',async({page},info)=>{
+test('api directory can show a trusted provider without sync approval and revoke separately',async({page},info)=>{
   await page.setViewportSize({width:700,height:660})
   await desktop(page,{...trusted,catalog:{...trusted.catalog,accounts:[{key:'A'.repeat(43),name:'Lin',email:'lin@example.invalid',
     primary:true,selectable:true,current:false,trusted:true,label:primary}],providers:[...trusted.catalog.providers,
@@ -61,51 +57,48 @@ test('api directory can show a trusted provider for a different owner and revoke
   await openSettings(page,'账号与 API 服务商')
   const row=page.locator('.api-row').first()
   await expect(row).toContainText('已信任')
-  await expect(row).toContainText('当前归属待授权')
+  await expect(row).toContainText('当前归档规则下尚未授权同步')
   await expect(page.locator('.api-row').last().locator('button')).toHaveCount(0)
   await fits(page)
   await page.screenshot({path:info.outputPath('catalog.png')})
   await row.getByRole('button',{name:'管理'}).click()
-  await expect(page.getByRole('dialog')).toContainText('所有会话归属和迁移授权')
+  await expect(page.getByRole('dialog')).toContainText('所有同步目标')
   await primaryButton(page).click()
   await expect(row).toContainText('未信任')
   expect(await commands(page)).toEqual(['revokeProvider/'+provider.key])
 })
 
 for (const language of ['zh','en'] as const) {
-  test('api compact transfer consent is separate, visible and resets on cancel '+language,async({page},info)=>{
+  test('api relay sync without accounts or direction prompts '+language,async({page},info)=>{
     const zh=language==='zh'
-    await desktop(page,{...trusted,language,transfers:[pair,{...pair,from:'',count:1,reusable:false}]})
+    await desktop(page,{...trusted,language})
     const review=page.getByRole('button',{name:zh?'查看同步目标':'Review sync target'})
+    await expect(page.locator('.routes')).toContainText(zh?'保留原有归属':'Keep original ownership')
     await review.click()
-    await expect(primaryButton(page)).toHaveText(zh?'仅授权归属':'Approve ownership only')
+    const dialog=page.getByRole('dialog')
+    await expect(dialog.getByRole('radio',{name:zh?'固定到 OpenAI':'Keep on OpenAI'})).toBeChecked()
+    await expect(dialog.getByRole('checkbox')).toHaveCount(0)
+    await expect(primaryButton(page)).toHaveText(zh?'授权并同步':'Approve and sync')
     await expect(page.locator('.relay-warning')).toBeInViewport({ratio:1})
     await fits(page)
-    await page.screenshot({path:info.outputPath('owner-'+language+'.png')})
-    await primaryButton(page).click()
-    await expect(page.getByRole('dialog')).toHaveCount(0)
-    expect(await commands(page)).toEqual(['preview/','approveOwnership/once'])
-    await review.click()
-    const consent=page.getByRole('checkbox')
-    await expect(consent).not.toBeChecked()
-    await expect(primaryButton(page)).toBeDisabled()
-    await expect(page.locator('.transfer').first()).toContainText('Lin')
-    await expect(page.locator('.transfer').first()).toContainText('Mei')
-    await expect(page.locator('.transfer').last()).toContainText(zh?'仅授权本次':'approve once')
-    await expect(page.locator('.relay-warning')).toBeInViewport({ratio:1})
-    await fits(page)
-    await page.screenshot({path:info.outputPath('transfer-'+language+'.png')})
-    await consent.check()
-    await expect(primaryButton(page)).toBeEnabled()
+    await page.screenshot({path:info.outputPath('relay-'+language+'.png')})
     await page.getByRole('button',{name:zh?'取消':'Cancel',exact:true}).click()
     await review.click()
-    await expect(consent).not.toBeChecked()
-    await expect(primaryButton(page)).toBeDisabled()
-    await consent.check()
     await primaryButton(page).click()
-    expect(await commands(page)).toEqual(['preview/','approveOwnership/once','preview/','cancel/','preview/','confirmTransfer/once'])
+    expect(await commands(page)).toEqual(['preview/','cancel/','preview/','confirm/once'])
   })
 }
+
+test('existing OpenAI targets do not lock a new relay to the account archive rule',async({page})=>{
+  await desktop(page,{...trusted,primary,trusts:[{id:'official',title:'',provider:'openai',primary,active:primary,rule:'fixed'}]})
+  await page.getByRole('button',{name:'查看同步目标'}).click()
+  const follow=page.getByRole('radio',{name:'跟随未归档会话'})
+  await follow.click()
+  await expect(follow).toBeChecked()
+  await expect(page.getByRole('dialog')).not.toContainText(primary)
+  await primaryButton(page).click()
+  expect(await commands(page)).toEqual(['preview/','previewRule/follow','confirm/once'])
+})
 
 test('api changed provider disables the open decision and accepts no stale grant',async({page})=>{
   await desktop(page,apiState)
@@ -116,26 +109,24 @@ test('api changed provider disables the open decision and accepts no stale grant
   expect(await commands(page)).toEqual([])
 })
 
-test('api owner and provider remain when revoking only transfers',async({page})=>{
-  await desktop(page,{...trusted,currentTrust:'target',trusted:true,trusts:[{id:'target',title:'',active,primary,
-    provider:'custom',providerName:provider.name,endpoint:provider.endpoint,rule:'fixed',transferCount:2,current:true}]})
+test('api target revocation keeps the provider and hides legacy account labels',async({page})=>{
+  await desktop(page,{...trusted,currentTrust:'target',trusted:true,trusts:[{id:'target',title:'',active:primary,primary,
+    provider:'custom',providerName:provider.name,endpoint:provider.endpoint,rule:'fixed',current:true}]})
   await openSettings(page,'已信任的同步目标')
-  await expect(page.locator('.trust-account')).toContainText('Mei')
+  await expect(page.locator('.trust-account')).toHaveCount(0)
   await page.locator('.row-menu-trigger').click()
   await page.getByText('撤销信任',{exact:true}).click()
-  await page.getByRole('checkbox').check()
-  await expect(primaryButton(page)).toHaveText('仅撤销迁移授权')
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
+  await expect(page.getByRole('dialog')).toContainText('服务商仍受信任')
   await fits(page)
   await primaryButton(page).click()
-  expect(await commands(page)).toEqual(['revokeTransfers/target'])
+  expect(await commands(page)).toEqual(['revoke/target'])
 })
 
-test('api split approvals and transfer records reject malformed IPC data',()=>{
-  expect(isSnapshot({...trusted,transfers:[pair]})).toBe(true)
-  for (const delta of [{from:''},{to:''},{count:0},{count:-1},{count:1.2},{reusable:1}]) {
-    expect(isSnapshot({...trusted,transfers:[{...pair,...delta}]})).toBe(false)
-  }
+test('api provider and sync approvals reject malformed IPC data',()=>{
+  expect(isSnapshot(trusted)).toBe(true)
   expect(isSnapshot({...trusted,providerTrusted:1})).toBe(false)
-  expect(isSnapshot({...trusted,catalog:{...trusted.catalog,providers:[{...provider,authorized:true}]}})).toBe(false)
-  expect(isSnapshot({...trusted,trusts:[{...trusted.trusts[0],transferCount:-1}]})).toBe(false)
+  for (const authorized of [1,true]) {
+    expect(isSnapshot({...trusted,catalog:{...trusted.catalog,providers:[{...provider,authorized}]}})).toBe(false)
+  }
 })

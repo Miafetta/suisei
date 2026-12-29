@@ -27,6 +27,7 @@ const blocked = computed(() => {
 const hint = computed(() => {
   if (blocked.value) return blocked.value
   if (selected.value && !choice.value) return props.t('catalog.changed')
+  if (state.value.provider === 'custom') return props.t('catalog.relay')
   return props.t(state.value.primary && choice.value ? 'catalog.change' : 'catalog.hint')
 })
 function name(a: AccountChoice, index: number) {
@@ -82,7 +83,7 @@ async function save() {
             <span v-if="api.current" class="current">{{ t('settings.trusts.current') }}</span>
           </span>
           <small>{{ api.endpoint || t('catalog.unsupported') }}</small>
-          <small v-if="api.trusted && api.authorized !== undefined && state.primary">{{ t(api.authorized ? 'api.ownerGranted' : 'api.ownerPending') }}</small>
+          <small v-if="api.trusted && api.authorized !== undefined">{{ t(api.authorized ? 'api.syncGranted' : 'api.syncPending') }}</small>
         </span>
         <span v-if="api.available" class="trust-state">
           <ShieldCheck v-if="api.trusted" class="ico sm" aria-hidden="true" />{{ t(api.trusted ? 'catalog.verified' : 'catalog.untrusted') }}

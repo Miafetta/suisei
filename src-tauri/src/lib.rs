@@ -53,10 +53,15 @@ pub struct Environment {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Target {
-    pub provider: String,
+    /// Relay sync preserves each segment's and index row's own attribution.
+    pub accounts: Option<Accounts>,
+    pub follow_archived: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Accounts {
     pub primary: Identity,
     pub active: Identity,
-    pub follow_archived: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -80,8 +85,6 @@ pub struct RowEdit {
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct Plan {
-    #[serde(skip)]
-    pub(crate) transfers: std::collections::BTreeSet<planner::Transfer>,
     pub files: Vec<FileEdit>,
     pub rows: Vec<RowEdit>,
     pub shifts: BTreeMap<String, i64>,

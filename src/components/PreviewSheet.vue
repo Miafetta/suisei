@@ -1,17 +1,17 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { Archive, FolderOpen, History, MessageSquare, RefreshCw, ShieldCheck, Trash2, User } from 'lucide-vue-next'
 import Layer from './Layer.vue'
 import PreviewImpact from './PreviewImpact.vue'
 import SessionLabel, { repairChoices } from './SessionLabel.vue'
 import RepairProgress from './RepairProgress.vue'
 import type { Preview, ResolvedLanguage, Rule, View } from '../contract'
-import { previewCurrent, type Session } from '../session'
+import { canChooseArchiveRule, previewCurrent, type Session } from '../session'
 import {
-  accountText, profileDisplay, backupRows, bytesText, deferredTitleText, numberText, providerDisplayName,
+  accountText, backupRows, bytesText, deferredTitleText, numberText, providerDisplayName,
   relayWarningText, repairConfirmButtonText, repairHitsText, repairSummaryText,
   retentionConfirmText, retentionCountText, retentionDeleteSummaryText, retentionRuleSummary, retentionText,
-  retentionTitleText, ruleTitle, transferCountText, workspaceId, type CopyKey, type Translate,
+  retentionTitleText, ruleTitle, workspaceId, type CopyKey, type Translate,
 } from '../copy'
 
 const props = defineProps<{ view: View; preview: Preview; session: Session; t: Translate; language: ResolvedLanguage }>()
@@ -34,10 +34,10 @@ const locked = computed(() => Boolean(props.view.busy || props.view.previewBusy 
 const hasWritable = computed(() =>
   state.value.threads > state.value.busy || state.value.files > 0 || state.value.rows > 0)
 const conflict = computed(() => kind.value === 'recovery' && !['before', 'after', 'mixed'].includes(state.value.backup.recovery))
-const noWork = computed(() => kind.value === 'sync' && state.value.trusted && !state.value.paused && !hasWritable.value)
+const noWork = computed(() => kind.value === 'sync' && state.value.trusted && !state.value.paused &&
+  before.value.followArchived === state.value.followArchived && !hasWritable.value)
 const bindFirst = computed(() => kind.value === 'bind' && !before.value.primary)
-const firstTrust = computed(() => kind.value === 'sync' && before.value.catalog && before.value.primary &&
-  !before.value.trusted && !before.value.trusts.length)
+const firstTrust = computed(() => canChooseArchiveRule(props.preview))
 const waitingOnly = computed(() => noWork.value && state.value.busy > 0 && state.value.writable && current.value)
 const explainTrust = computed(() => kind.value === 'bind' || !state.value.trusted)
 
@@ -62,26 +62,11 @@ const retentionAfter = computed(() => {
   return { days: Number.isFinite(days) ? days : state.value.retention, count: before.value.retentionCount }
 })
 
-const pendingTransfer = computed(() => sync.value && Boolean(state.value.transfers?.length))
-const ownershipOnly = computed(() => pendingTransfer.value && !state.value.currentTrust)
-const needsTransfer = computed(() => pendingTransfer.value && !ownershipOnly.value)
 const needsProvider = computed(() => sync.value && state.value.provider === 'custom' && state.value.providerTrusted === false)
-const ownerReview = computed(() => kind.value === 'sync' && state.value.provider === 'custom' &&
+const relayReview = computed(() => kind.value === 'sync' && state.value.provider === 'custom' &&
   state.value.providerTrusted && !state.value.currentTrust)
-const consent = ref(false)
-watch(() => props.preview.token, () => { consent.value = false }, { flush: 'sync' })
-function person(id: string) {
-  if (!id) return props.t('transfer.partial')
-  const name = profileDisplay(state.value, id)?.text
-  if (!name) return id
-  // Show local identity codes when a display name and email would be ambiguous.
-  const duplicate = state.value.profiles.some(p => p.id !== id && profileDisplay(state.value, p.id)?.text === name)
-  return duplicate ? name + ' (' + id + ')' : name
-}
 const dialogTitle = computed(() => {
-  if (ownershipOnly.value && kind.value === 'sync') return props.t('owner.review')
-  if (needsTransfer.value && kind.value === 'sync') return props.t('transfer.title')
-  if (ownerReview.value) return props.t('api.ownerTitle')
+  if (relayReview.value) return props.t('api.syncTitle')
   if (repairRun.value) return props.t('diagnostics.repair.title')
   if (syncRun.value) return props.t('status.working')
   switch (kind.value) {
@@ -113,9 +98,7 @@ const dialogTitle = computed(() => {
 })
 
 const confirmButtonText = computed(() => {
-  if (ownershipOnly.value) return props.t('owner.save')
-  if (needsTransfer.value && kind.value === 'sync') return props.t('transfer.action')
-  if (ownerReview.value) return props.t(hasWritable.value ? 'api.ownerAction' : 'api.ownerOnly')
+  if (relayReview.value) return props.t(hasWritable.value ? 'api.syncAction' : 'api.syncOnly')
   switch (kind.value) {
     case 'paths':
       return props.t('settings.paths.commit')
@@ -152,8 +135,6 @@ const enabled = computed(() => !locked.value && current.value && Boolean(props.p
 const relayName = computed(() => providerDisplayName(state.value, props.t))
 const showRelayConsent = computed(() => state.value.provider === 'custom')
 const autoNote = computed(() => {
-  if (ownershipOnly.value) return ''
-  if (needsTransfer.value && state.value.paused) return props.t('preview.resume')
   if (firstTrust.value && hasWritable.value) return props.t('preview.auto')
   if (kind.value === 'rule' && !state.value.trusted) return props.t(before.value.paused ? 'preview.resume' : 'preview.auto')
   if (kind.value === 'sync' && before.value.paused && hasWritable.value) return props.t('preview.resume')
@@ -186,6 +167,13 @@ const changedFolders = computed(() => {
   return folders.filter(folder => folder.from !== folder.to)
 })
 
+function archiveTitle(rule: Rule) {
+  return props.t(showRelayConsent.value && rule === 'fixed' ? 'routes.keepOpenai' : ruleTitle(rule))
+}
+function archiveHint(rule: Rule) {
+  if (showRelayConsent.value) return props.t(rule === 'fixed' ? 'routes.relayFixed' : 'routes.relayFollow')
+  return props.t(rule === 'fixed' ? 'settings.rule.fixedDesc' : 'settings.rule.followDesc')
+}
 const rules: Rule[] = ['fixed', 'follow']
 function switchRule(rule: Rule) {
   if (!enabled.value || state.value.followArchived === (rule === 'follow')) return
@@ -205,13 +193,13 @@ function switchRule(rule: Rule) {
           <h3>{{ t('preview.bindRule') }}</h3>
           <div class="panel">
             <label v-for="rule in rules" :key="rule" class="row">
-              <span class="grow"><b>{{ t(ruleTitle(rule)) }}</b>
-                <small>{{ t(rule === 'fixed' ? 'settings.rule.fixedDesc' : 'settings.rule.followDesc') }}</small>
+              <span class="grow"><b>{{ archiveTitle(rule) }}</b>
+                <small>{{ archiveHint(rule) }}</small>
               </span>
               <input
                 type="radio"
                 name="binding"
-                :aria-label="t(ruleTitle(rule))"
+                :aria-label="archiveTitle(rule)"
                 :disabled="!enabled"
                 :checked="(rule === 'follow') === state.followArchived"
                 @change="switchRule(rule)"
@@ -230,24 +218,14 @@ function switchRule(rule: Rule) {
         </dl>
         <template v-else-if="kind === 'rule'">
           <dl class="facts">
-            <div class="fact"><dt>{{ t('preview.ruleBefore') }}</dt><dd>{{ t(ruleTitle(before.followArchived ? 'follow' : 'fixed')) }}</dd></div>
-            <div class="fact"><dt>{{ t('preview.ruleAfter') }}</dt><dd>{{ t(ruleTitle(state.followArchived ? 'follow' : 'fixed')) }}</dd></div>
+            <div class="fact"><dt>{{ t('preview.ruleBefore') }}</dt><dd>{{ archiveTitle(before.followArchived ? 'follow' : 'fixed') }}</dd></div>
+            <div class="fact"><dt>{{ t('preview.ruleAfter') }}</dt><dd>{{ archiveTitle(state.followArchived ? 'follow' : 'fixed') }}</dd></div>
           </dl>
-          <p v-if="!before.followArchived && state.followArchived" class="sub">{{ t('settings.rule.followDesc') }}</p>
-          <p v-else-if="before.followArchived && !state.followArchived" class="sub">{{ t('settings.rule.fixedDesc') }}</p>
+          <p v-if="!before.followArchived && state.followArchived" class="sub">{{ archiveHint('follow') }}</p>
+          <p v-else-if="before.followArchived && !state.followArchived" class="sub">{{ archiveHint('fixed') }}</p>
         </template>
 
-        <section v-if="needsTransfer" class="transfers">
-          <h3 v-if="kind !== 'sync'">{{ t('transfer.title') }}</h3>
-          <div v-for="(pair, i) in state.transfers" :key="i" class="transfer">
-            <span>{{ person(pair.from) }} → <b>{{ person(pair.to) }}</b></span>
-            <small>{{ transferCountText(pair.count, language) }}</small>
-          </div>
-          <p class="sub">{{ t('transfer.scope') }}</p>
-          <label class="consent"><input type="checkbox" v-model="consent" :disabled="!enabled || needsProvider" />
-            {{ t('transfer.consent') }}</label>
-        </section>
-        <PreviewImpact :ownership-only="ownershipOnly" :snapshot="state" :language="language" :t="t" :waiting-only="waitingOnly" :show-noop="!noWork" />
+        <PreviewImpact :snapshot="state" :language="language" :t="t" :waiting-only="waitingOnly" :show-noop="!noWork" />
         <p v-if="autoNote" class="sub">{{ autoNote }}</p>
         <p v-if="explainTrust" class="sub sync-notes">
           {{ [t('preview.allProjectsNote'), t('preview.trustScope'), showRelayConsent ? t('scope.note') : ''].join(language === 'en' ? ' ' : '').trim() }}
@@ -330,15 +308,11 @@ function switchRule(rule: Rule) {
       <div v-else-if="sync && showRelayConsent && !noWork" class="alert preview-note relay-warning">
         <p>{{ relayWarningText(relayName, language) }}</p>
         <p>{{ t(needsProvider ? 'api.required' : 'preview.apiKeyNote') }}</p>
-        <p v-if="ownershipOnly && !needsProvider">{{ t('owner.note') }}</p>
-        <p v-if="needsTransfer && !consent && !needsProvider">{{ t('transfer.review') }}</p>
       </div>
-      <p v-else-if="ownershipOnly" class="sub preview-note">{{ t('owner.note') }}</p>
-      <p v-else-if="needsTransfer && !consent" class="sub preview-note">{{ t('transfer.review') }}</p>
       <p v-else-if="sync && explainTrust" class="sub preview-note">{{ t('scope.note') }}</p>
       <span v-if="view.confirming" class="footer-status" role="status">{{ t('common.working') }}</span>
       <button type="button" class="action" :disabled="locked" @click="emit('cancel')">{{ t(!showConfirm ? 'preview.closeOnly' : kind === 'repair' ? 'preview.editSelection' : 'preview.cancel') }}</button>
-      <button v-if="showConfirm" type="button" class="action primary" :class="{ destructive: kind === 'paths' || kind === 'deleteBackup' || (kind === 'retention' && state.backup.expired) }" :disabled="!enabled || needsProvider || (needsTransfer && !consent)" @click="session.confirm(ownershipOnly ? 'ownership' : needsTransfer && consent ? 'transfer' : 'sync')">
+      <button v-if="showConfirm" type="button" class="action primary" :class="{ destructive: kind === 'paths' || kind === 'deleteBackup' || (kind === 'retention' && state.backup.expired) }" :disabled="!enabled || needsProvider" @click="session.confirm()">
         {{ confirmButtonText }}
       </button>
     </template>
@@ -346,12 +320,6 @@ function switchRule(rule: Rule) {
 </template>
 
 <style scoped>
-.transfers { display: grid; gap: 8px; margin-bottom: 12px; }
-.transfer { display: flex; align-items: center; gap: 12px; overflow-wrap: anywhere; font-size: 13px; }
-.transfer span { flex: 1; }
-.transfer small { color: var(--muted); }
-.consent { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; cursor: pointer; }
-.consent input { width: 16px; height: 16px; accent-color: var(--body); flex: none; }
 .preview-note { flex: 0 0 100%; min-width: 0; overflow-wrap: anywhere; line-height: 1.5; }
 .alert.preview-note { padding: 9px 12px; }
 .relay-warning p + p { margin-top: 3px; }

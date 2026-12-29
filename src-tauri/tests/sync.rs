@@ -41,9 +41,10 @@ fn work_identity() -> Identity {
 
 fn target(provider: &str, active: Identity, follow_archived: bool) -> Target {
     Target {
-        provider: provider.to_owned(),
-        primary: main_identity(),
-        active,
+        accounts: (provider == "openai").then(|| suisei::Accounts {
+            primary: main_identity(),
+            active,
+        }),
         follow_archived,
     }
 }
@@ -996,12 +997,12 @@ fn account_and_archive_switches_preserve_transcript_bytes() {
         .all(|edit| edit.thread == "aaa" || edit.thread == "ccc"));
     fixture.assert_history_shifted(&before_history, &plan);
     assert_eq!(fixture.bodies(), initial_bodies);
-    fixture.assert_header("rollout-aaa.jsonl", "custom", &work, None);
-    fixture.assert_header("rollout-ccc.jsonl", "custom", &work, None);
+    fixture.assert_header("rollout-aaa.jsonl", "custom", &main, None);
+    fixture.assert_header("rollout-ccc.jsonl", "custom", &main, None);
     fixture.assert_header("rollout-bbb.jsonl.zst", "openai", &main, None);
     fixture.assert_header("rollout-bbb_part2.jsonl.zst", "openai", &main, None);
     for id in ["aaa", "ccc"] {
-        fixture.assert_row(id, false, "custom", &work);
+        fixture.assert_row(id, false, "custom", &main);
     }
     fixture.assert_row("bbb", true, "openai", &main);
     fixture.assert_branch_end_matches_parent();
@@ -1027,7 +1028,7 @@ fn account_and_archive_switches_preserve_transcript_bytes() {
     fixture.assert_history_shifted(&before_history, &plan);
     assert_eq!(fixture.bodies(), initial_bodies);
     fixture.assert_row("aaa", true, "openai", &main);
-    fixture.assert_row("ccc", false, "custom", &work);
+    fixture.assert_row("ccc", false, "custom", &main);
     fixture.assert_row("bbb", true, "openai", &main);
     fixture.assert_header("rollout-aaa.jsonl", "openai", &main, None);
     fixture.assert_branch_end_matches_parent();

@@ -79,7 +79,7 @@ async function launch(upgrade) {
     await until(() => {
       assert.equal(child.exitCode,null,'Application exited during startup')
       const data = read()
-      return data.version === 2 && !data.autostart
+      return data.version === 3 && !data.autostart
     })
     const data = read()
     assert.equal(data.format,'suisei/settings')

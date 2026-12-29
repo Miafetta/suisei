@@ -12,7 +12,7 @@ export type ControlAction = 'status' | 'refresh' | 'pause' | 'resume' | 'preview
   'previewRule' | 'confirm' | 'cancel' | 'sessions' | 'cancelScan' | 'previewRepair' | 'repair' | 'revoke' | 'recover' |
   'previewRetention' | 'previewRetentionCount' | 'retention' | 'previewDeleteBackup' | 'deleteBackup' | 'revealBackup' |
   'language' | 'enableWrites' | 'autostart' | 'pickHome' | 'pickCc' | 'resetPaths' | 'confirmPaths' |
-  'selectPrimary' | 'orderTrusts' | 'trustProvider' | 'revokeProvider' | 'confirmTransfer' | 'approveOwnership' | 'revokeTransfers'
+  'selectPrimary' | 'orderTrusts' | 'trustProvider' | 'revokeProvider'
 
 export interface AccountChoice {
   key: string
@@ -34,12 +34,6 @@ export interface ApiChoice {
   authorized?: boolean
 }
 
-export interface TransferReview {
-  from: string
-  to: string
-  count: number
-  reusable: boolean
-}
 export interface Catalog {
   accounts: AccountChoice[]
   providers: ApiChoice[]
@@ -53,7 +47,6 @@ export interface SessionEntry {
 }
 
 export interface TrustEntry extends SessionEntry {
-  transferCount?: number
   provider?: '' | 'openai' | 'custom'
   providerName?: string
   endpoint?: string
@@ -127,11 +120,10 @@ export interface WireSnapshot {
   provider: '' | 'openai' | 'custom'
   providerName: string
   endpoint: string
-  source: '' | 'current' | 'last' | 'primary'
+  source: '' | 'current'
   followArchived: boolean
   trusted: boolean
   providerTrusted?: boolean
-  transfers?: TransferReview[]
   currentTrust: string
   threads: number
   archives: number
@@ -202,7 +194,7 @@ export const emptySnapshot: WireSnapshot = {
 
 const statuses: readonly Status[] = ['setup', 'readonly', 'ready', 'paused', 'waiting', 'confirm', 'synced', 'error', 'recovery', 'working']
 const languages: readonly Language[] = ['system', 'zh', 'en']
-const sources = ['', 'current', 'last', 'primary'] as const
+const sources = ['', 'current'] as const
 const providers = ['', 'openai', 'custom'] as const
 const trustRules = ['', 'fixed', 'follow'] as const
 const recoveries: readonly RecoveryKind[] = ['none', 'before', 'after', 'mixed', 'conflict']
@@ -221,7 +213,6 @@ const isSessionList = (value: unknown): value is SessionEntry[] =>
 const isTrustList = (value: unknown): value is TrustEntry[] =>
   Array.isArray(value) && value.every(item =>
     isRecord(item) && isText(item.id) && isText(item.title) &&
-    (item.transferCount === undefined || isCount(item.transferCount)) &&
     (item.provider === undefined || isOneOf(providers, item.provider)) &&
     (item.providerName === undefined || isText(item.providerName)) &&
     (item.endpoint === undefined || isText(item.endpoint)) &&
@@ -266,11 +257,7 @@ export function isSnapshot(value: unknown): value is WireSnapshot {
   if (paths !== undefined && (!isRecord(paths) || !isText(paths.home) || !isText(paths.cc) ||
       !isText(paths.previousSqlite) || !isText(paths.sqlite) || !isText(value.token) || !value.token.trim())) return false
   if (value.providerTrusted !== undefined && !isFlag(value.providerTrusted)) return false
-  if (value.transfers !== undefined && (!Array.isArray(value.transfers) || !value.transfers.every(pair =>
-    isRecord(pair) && isText(pair.from) && isText(pair.to) && pair.to && isCount(pair.count) && pair.count > 0 &&
-    isFlag(pair.reusable) && (!pair.reusable || pair.from)))) return false
   const profileIds = [
-    ...(value.transfers ?? []).flatMap((pair: TransferReview) => [pair.from, pair.to]),
     value.primary, value.login, value.active,
     ...value.trusts.flatMap(item => [item.primary, item.active]),
   ].filter((id): id is string => isText(id) && id.length > 0)

@@ -1787,6 +1787,10 @@ fn read_identity(
             require_marker,
             bound_account_id,
         )?;
+        // Still validate stale login data and managed markers during a provider switch.
+        if !official {
+            return Ok(LoginInfo::default());
+        }
         let tokens = tokens.ok_or_else(|| invalid("error.auth.identity"))?;
         let email = email.filter(|text| safe_profile_text(text, tokens));
         Ok(LoginInfo {
@@ -2004,7 +2008,6 @@ pub fn detect(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Identity;
     use rusqlite::params;
     use serde_json::json;
     use tempfile::TempDir;
@@ -2210,14 +2213,8 @@ mod tests {
         let relay = Fixture::custom();
         relay.auth(&login("user-work", WORK));
         let env = relay.detect().unwrap();
-        assert_eq!(
-            env.login,
-            Some(Identity {
-                user: "user-work".into(),
-                account: WORK.into()
-            })
-        );
-        assert_eq!(env.email.as_deref(), Some("account@example.test"));
+        assert!(env.login.is_none() && env.managed_account_id.is_none());
+        assert!(env.email.is_none() && env.name.is_none());
 
         let official = Fixture::official();
         official.auth(&login("user-main", MAIN));

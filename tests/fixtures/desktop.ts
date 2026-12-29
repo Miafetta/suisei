@@ -4,8 +4,8 @@ import {emptySnapshot, type WireSnapshot} from '../../src/contract'
 export async function desktop(page: Page, overrides: Partial<WireSnapshot> = {}) {
   const snapshot: WireSnapshot = {
     ...emptySnapshot, language: 'zh', writable: true, paused: false, status: 'confirm',
-    primary: 'p***@example.com · 18da', active: 'w***@example.com · 38ef',
-    provider: 'custom', providerName: 'Acme Relay', endpoint: 'https://relay.example/v1', source: 'last',
+    primary: 'p***@example.com · 18da', active: '',
+    provider: 'custom', providerName: 'Acme Relay', endpoint: 'https://relay.example/v1', source: '',
     threads: 18, busy: 2, files: 19, rows: 16,
     backup: {...emptySnapshot.backup, bytes: 98_040_102, free: 18_000_000_000},
     ...overrides,
@@ -118,23 +118,12 @@ export async function desktop(page: Page, overrides: Partial<WireSnapshot> = {})
             api.authorized = false
             if (api.current) Object.assign(state, {providerTrusted:api.trusted,currentTrust:'',trusted:false})
           }
-          if (action === 'revokeTransfers') {
-            const row = state.trusts.find(t => t.id === value && t.transferCount)
-            if (!row) throw Error('trust_not_found')
-            row.transferCount = 0
-            if (value === state.currentTrust) state.paused = true
-          }
-          if (action === 'approveOwnership') {
-            if (!state.token || state.token !== value || !state.transfers?.length || state.currentTrust) throw Error('preview_changed')
-            Object.assign(state,{status:'paused',paused:true,token:'',currentTrust:'approved',message:'ownership_saved'})
-            const api = state.catalog?.providers.find(p => p.current)
-            if (api) api.authorized = true
-          }
           if (action === 'selectPrimary') {
             const next = state.catalog?.accounts.find(a => a.key === value && a.selectable && !a.primary)
             if (!next || !state.writable) throw Error('Invalid account')
             for (const a of state.catalog!.accounts) a.primary = a === next
-            Object.assign(state, {primary:next.label,active:state.login || state.active || next.label,
+            if (state.provider === 'custom') Object.assign(state,{primary:next.label,active:'',source:'',message:'primary_selected'})
+            else Object.assign(state, {primary:next.label,active:state.login || state.active || next.label,
               trusted:false,currentTrust:'',paused:true,status:'paused',token:'',message:'primary_selected'})
           }
           if (action === 'orderTrusts') {
@@ -156,9 +145,7 @@ export async function desktop(page: Page, overrides: Partial<WireSnapshot> = {})
           }
           if (action === 'cancel') state.token = ''
           if (action === 'language') state.language = value as WireSnapshot['language']
-          if (action === 'confirm' || action === 'confirmTransfer') {
-            if (Boolean(state.transfers?.length) !== (action === 'confirmTransfer')) throw Error('transfer_required')
-            if (state.transfers) state.transfers = []
+          if (action === 'confirm') {
             if (value !== state.token || !state.token) throw Error('Stale token')
             Object.assign(state, {followArchived:proposedRule,trusted: true, paused:false, status: 'synced', token: '', threads: 0, archives:0, files: 0, rows: 0, busy: 0})
           }

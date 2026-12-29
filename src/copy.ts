@@ -30,37 +30,22 @@ const zh = {
   'api.grant': '信任服务商',
   'api.revoke': '撤销服务商信任',
   'api.manage': '管理',
-  'api.grantNote': '仅信任当前目录下的这项直连配置。更换 OpenAI 账号不影响服务商信任。会话归属和跨账号迁移需另行授权。',
+  'api.grantNote': '信任当前目录中的这项直连配置。切换 OpenAI 账号不会影响信任。',
   'api.noSync': '本次操作不会迁移会话或开启自动同步。',
-  'api.revokeNote': '将同时撤销这项配置下所有会话归属和迁移授权。正在使用此目标时将暂停自动同步，已同步的会话会保留。',
-  'api.revokeOwner': '仅撤销此归属及其迁移授权。服务商仍受信任，可在「账号与 API 服务商」中管理。',
+  'api.revokeNote': '将同时撤销此配置下的所有同步目标。若当前正在使用，自动同步会暂停。已同步的会话会保留。',
+  'api.revokeTarget': '服务商仍受信任，可在「账号与 API 服务商」中管理。',
   'api.stale': '服务商配置已变更，请刷新后重试。',
   'api.required': '请先核对当前直连地址并信任服务商。此操作不会同步会话。',
   'api.trusted': '已信任 API 服务商',
   'api.revoked': '已撤销服务商信任',
-  'api.ownerPending': '当前归属待授权',
-  'api.ownerGranted': '当前归属已授权',
-  'api.ownerTitle': '确认会话归属',
-  'api.ownerHint': '服务商已信任。请核对本地会话归属和归档规则，授权后才能自动同步。',
-  'api.ownerAction': '授权并同步',
-  'api.ownerOnly': '授权并开启自动同步',
-  'transfer.title': '确认跨账号迁移',
-  'transfer.hint': '检测到新的账号或工作区迁移方向。请核对后再同步。',
-  'transfer.scope': '授权仅适用于此同步目标和所列迁移方向。反向迁移或新增来源需要重新确认。',
-  'transfer.partial': '来源身份不完整，仅授权本次',
-  'transfer.consent': '我同意按以上方向迁移会话',
-  'transfer.action': '确认迁移并同步',
-  'transfer.review': '请核对迁移方向并勾选授权。',
+  'api.syncPending': '当前归档规则下尚未授权同步',
+  'api.syncGranted': '当前归档规则下已授权同步',
+  'api.syncTitle': '确认中转站同步目标',
+  'api.syncHint': '请核对服务商和归档规则。同步只切换供应商，保留每条会话的原有归属。',
+  'api.syncAction': '授权并同步',
+  'api.syncOnly': '授权并开启自动同步',
   'api.importFailed': '未能保存旧版服务商授权',
   'api.importRetry': '旧记录仍保留。请检查设置目录是否可写，然后刷新重试。',
-  'owner.review': '先确认会话归属',
-  'owner.note': '仅保存本次选择的归属和归档规则，自动同步将暂停。跨账号迁移需另行确认。',
-  'owner.save': '仅授权归属',
-  'owner.saved': '会话归属已授权。自动同步已暂停，请核对迁移方向。',
-  'transfer.clear': '仅撤销迁移授权',
-  'transfer.clearNote': '保留此目标和会话归属，撤销全部已授权的迁移方向。若此目标正在使用，自动同步将暂停。',
-  'transfer.cleared': '已撤销迁移授权',
-  'transfer.savedCount': '已授权的迁移方向',
   'catalog.title': '账号与 API 服务商',
   'catalog.accounts': 'Codex 账号',
   'catalog.providers': 'API 服务商',
@@ -69,8 +54,8 @@ const zh = {
   'catalog.setup': '主账号用于存放固定归档的会话。选好后，再确认同步目标。',
   'catalog.subtitle': '选择主账号不会切换登录，也不会同步会话。',
   'catalog.hint': '默认将归档会话固定到主账号。仅可选择已核对身份的 Codex 账号。',
-  'catalog.change': '保存后自动同步将暂停。请重新核对会话归属，API 服务商信任不受影响。',
-  'catalog.saved': '已设置主账号，自动同步仍处于暂停状态。',
+  'catalog.change': '保存后暂停 OpenAI 自动同步。请核对新的同步目标。',
+  'catalog.saved': '已设置 OpenAI 主账号。',
   'catalog.approval': '请核对同步目标和归档规则。确认信任后才会开启自动同步。',
   'catalog.direct': '请先在 CC Switch 确认当前直连配置，再选择主账号。',
   'catalog.verified': '已信任',
@@ -82,7 +67,7 @@ const zh = {
   'catalog.noApi': '未发现 Codex API 服务商。',
   'catalog.unsupported': '无法核对直连地址',
   'catalog.partial': '部分资料无法读取，请检查 CC Switch 的账号和数据库。',
-  'catalog.info': '请在 CC Switch 切换账号或服务商。切换账号不影响服务商信任。会话归属需单独授权。',
+  'catalog.info': '请在 CC Switch 切换账号或服务商。中转站同步不依赖 OpenAI 账号。',
   'catalog.changed': '账号资料有变，请刷新后重新选择。',
   'sort.start': '排序',
   'sort.finish': '完成',
@@ -134,7 +119,7 @@ const zh = {
   'preview.trustOnly': '信任并开启自动同步',
   'preview.files': '会话文件',
   'preview.entries': '索引记录',
-  'preview.apiKeyNote': '更换 API Key 或直连地址后，需重新核对服务商和会话归属。',
+  'preview.apiKeyNote': '更换 API Key 或直连地址后，请重新确认服务商和同步目标。',
   'preview.allProjectsNote': '涵盖所有项目的未归档会话，归档按所选规则处理。',
   'nav.settings': '设置',
   'nav.diagnostics': '诊断工具',
@@ -172,6 +157,11 @@ const zh = {
   'hint.recovery': '请检查上次更新是否完成。',
   'hint.pausedUntrusted': '确认此目标后会恢复自动同步。',
   'routes.label': '会话归属',
+  'catalog.relay': '主账号仅用于 OpenAI 同步。更改主账号不影响中转站同步。',
+  'routes.relayFollow': '归档也使用当前中转站，保留各会话原有归属。',
+  'routes.relayFixed': '归档使用 OpenAI，保留各会话原有归属。',
+  'routes.preserve': '保留原有归属',
+  'routes.keepOpenai': '固定到 OpenAI',
   'routes.active': '未归档会话',
   'routes.archive': '已归档会话',
   'routes.endpoint': 'API 地址',
@@ -186,10 +176,6 @@ const zh = {
   'identity.source': '账号来源',
   'identity.current': '当前 OpenAI 账号',
   'identity.workspace': '工作区代号',
-  'identity.last': '上次识别的 OpenAI 账号',
-  'identity.lastNote': '仅使用 API Key，归属沿用上次识别的 OpenAI 账号。',
-  'identity.primary': '使用主账号',
-  'identity.primaryNote': '没有最近使用的 OpenAI 账号记录，使用主账号。',
   'identity.none': '未识别到 OpenAI 账号',
   'stats.active': '未归档',
   'stats.archived': '已归档',
@@ -202,7 +188,7 @@ const zh = {
   'meta.free': '可用空间（各磁盘最小值）',
   'scope.loaded': '若 Codex 仍显示旧内容，请重新打开该会话。',
   'scope.context': '通过中转站续聊时，Codex 仍可能将已加载的消息发给中转站。',
-  'scope.note': 'Suisei 仅在本机更新归属，不上传对话。本机其他账号也可能看到这些会话。',
+  'scope.note': 'Suisei 仅在本机更新会话信息，不上传对话。本机其他账号也可能看到这些会话。',
   'common.working': '正在处理…',
   'common.days': '天',
   'settings.account.title': '主账号与工作区',
@@ -241,8 +227,8 @@ const zh = {
   'language.zh': '简体中文',
   'language.en': 'English',
   'settings.trusts.title': '已信任的同步目标',
-  'settings.trusts.desc': '自动同步仅适用于已授权的会话归属和迁移方向。',
-  'settings.trusts.scopeDetail': '此处管理会话归属和迁移授权。API 服务商信任请在「账号与 API 服务商」中管理。',
+  'settings.trusts.desc': '已信任的目标可以直接同步，无需逐个确认来源账号。',
+  'settings.trusts.scopeDetail': '在此管理同步目标。在「账号与 API 服务商」中管理服务商信任。',
   'settings.trusts.empty': '还没有已信任的同步目标。',
   'settings.trusts.revoke': '撤销信任',
   'settings.trusts.confirmTitle': '撤销这个同步目标的信任？',
@@ -252,7 +238,6 @@ const zh = {
   'settings.trusts.confirming': '撤销信任',
   'settings.trusts.saved': '同步目标',
   'settings.trusts.current': '当前',
-  'settings.trusts.owner': '本地会话归属',
   'settings.trusts.missingUrl': '完整 API 地址不可用',
   'settings.trusts.follow': '归档跟随未归档会话',
   'settings.trusts.fixed': '归档固定到主账号',
@@ -336,7 +321,6 @@ const zh = {
   'dialog.writeBody': '此预览版尚未在 Mac 真机上验证。允许后可同步、修复和恢复会话，也可删除备份。重启后许可仍然有效。新目标仍需单独确认。',
   'settings.account.bindFirst': '预览同步设置',
   'setup.bindHint': '默认情况下，归档会话留在这个 OpenAI 账号，未归档会话随账号切换。',
-  'setup.bindApiKeyHint': '仅用 API Key 时，优先使用最近识别的 OpenAI 账号。没有记录时使用主账号。',
   'hint.sessionsBusy': '部分会话需要等待，空闲后会自动重试。',
   'preview.bindRule': '归档规则',
   'preview.refreshing': '正在更新预览…',
@@ -387,8 +371,8 @@ const zh = {
   'error.routingState': '无法核对 CC Switch 的连接方式。请在 CC Switch 重新选择 Codex 供应商。',
   'error.routingRecovery': 'CC Switch 的连接状态需要恢复。请先在 CC Switch 完成恢复。',
   'error.previewExpired': '预览已过期。请重新查看变更。',
-  'error.previewChanged': '变更范围已更新。请重新核对会话归属。',
-  'error.targetChanged': '当前同步目标已变化。请核对新的会话归属。',
+  'error.previewChanged': '变更范围已更新，请重新检查。',
+  'error.targetChanged': '同步目标已变化，请重新核对。',
   'error.tokenInvalid': '这次确认已失效，请重新检查。',
   'error.previewInvalid': '这次确认已失效。请重新查看变更。',
   'error.paused': '自动同步已暂停。请先核对目标，再恢复自动同步。',
@@ -437,7 +421,7 @@ const zh = {
   'error.pickerFailed': '无法打开目录选择窗口。请检查文件访问权限后重试。',
   'error.invalidPath': '无法使用所选目录。请选择可访问的本地目录。',
   'preview.title.ruleTrust': '信任此目标并更改归档规则？',
-  'preview.trustScope': '自动同步仅适用于已授权的归属和迁移方向。',
+  'preview.trustScope': '信任此目标后，来自其他账号和工作区的会话也会自动同步。',
   'preview.busyOnly': '这些会话或关联会话正在使用，空闲后会自动重试。',
   'preview.confirm.recoveryKeep': '保留更改并结束检查',
   'preview.retentionOff': '以后不会自动删除备份。',
@@ -495,37 +479,22 @@ const en: Record<CopyKey, string> = {
   'api.grant': 'Trust provider',
   'api.revoke': 'Revoke provider trust',
   'api.manage': 'Manage',
-  'api.grantNote': 'Trust this direct connection in the current data folders across OpenAI logins. Session ownership and transfers need separate approval.',
+  'api.grantNote': 'Trust this direct connection in the current folders across OpenAI logins.',
   'api.noSync': 'This will not move sessions or enable auto-sync.',
-  'api.revokeNote': 'All ownership and transfer approvals for this configuration will be removed. Auto-sync will pause if this target is in use. Existing sessions will stay in place.',
-  'api.revokeOwner': 'Only this ownership and its transfers will be revoked. Manage provider trust separately in Accounts and API providers.',
+  'api.revokeNote': 'This also revokes all sync targets for this connection. Auto-sync will pause if it is in use. Synced sessions will be kept.',
+  'api.revokeTarget': 'Manage provider trust separately in Accounts and API providers.',
   'api.stale': 'The provider changed. Refresh and try again.',
   'api.required': 'Review and trust the current direct connection first. This will not sync sessions.',
   'api.trusted': 'API provider trusted',
   'api.revoked': 'Provider trust revoked',
-  'api.ownerPending': 'Ownership pending',
-  'api.ownerGranted': 'Ownership approved',
-  'api.ownerTitle': 'Review session ownership',
-  'api.ownerHint': 'Provider trusted. Review session ownership and the archive rule before enabling auto-sync.',
-  'api.ownerAction': 'Approve and sync',
-  'api.ownerOnly': 'Approve and enable auto-sync',
-  'transfer.title': 'Review session transfers',
-  'transfer.hint': 'Review new transfers between accounts or workspaces before syncing.',
-  'transfer.scope': 'Approval applies only to this target and the directions shown. Reverse transfers and new sources need separate approval.',
-  'transfer.partial': 'Incomplete source identity, approve once',
-  'transfer.consent': 'I approve the transfers shown above',
-  'transfer.action': 'Approve and sync',
-  'transfer.review': 'Review the transfers and check the approval box.',
+  'api.syncPending': 'Sync pending for this archive rule',
+  'api.syncGranted': 'Sync approved for this archive rule',
+  'api.syncTitle': 'Review relay sync target',
+  'api.syncHint': 'Check the provider and archive rule. Sync changes the provider and keeps each session’s original ownership.',
+  'api.syncAction': 'Approve and sync',
+  'api.syncOnly': 'Approve and enable auto-sync',
   'api.importFailed': 'Couldn’t save earlier provider approvals',
   'api.importRetry': 'The old records are intact. Check write access to the settings folder and refresh.',
-  'owner.review': 'Review session ownership first',
-  'owner.note': 'Save the owner and archive rule and pause auto-sync. Transfers require a separate review.',
-  'owner.save': 'Approve ownership only',
-  'owner.saved': 'Ownership approved. Auto-sync is paused. Review the transfer directions.',
-  'transfer.clear': 'Revoke transfers only',
-  'transfer.clearNote': 'Keep the target and its ownership. Revoke all transfer directions for this target. If it is in use, auto-sync will pause.',
-  'transfer.cleared': 'Transfer approvals revoked',
-  'transfer.savedCount': 'Approved directions',
   'catalog.title': 'Accounts and API providers',
   'catalog.accounts': 'Codex accounts',
   'catalog.providers': 'API providers',
@@ -534,8 +503,8 @@ const en: Record<CopyKey, string> = {
   'catalog.setup': 'Pinned archives stay with your primary account. Review the sync target separately.',
   'catalog.subtitle': 'Choosing a primary account won’t switch your login or sync any sessions.',
   'catalog.hint': 'Archived sessions stay with the primary account by default. Only verified Codex identities can be selected.',
-  'catalog.change': 'Saving pauses auto-sync. Review session ownership again. API provider trust stays unchanged.',
-  'catalog.saved': 'Primary account set. Auto-sync is paused.',
+  'catalog.change': 'Saving pauses OpenAI auto-sync. Review the new sync target.',
+  'catalog.saved': 'OpenAI primary account saved.',
   'catalog.approval': 'Review the sync target and archive rule. Auto-sync starts only after you approve the target.',
   'catalog.direct': 'Check the current direct connection in CC Switch before choosing a primary account.',
   'catalog.verified': 'Trusted',
@@ -547,7 +516,7 @@ const en: Record<CopyKey, string> = {
   'catalog.noApi': 'No Codex API providers found.',
   'catalog.unsupported': 'Direct endpoint unavailable',
   'catalog.partial': 'Some entries could not be read. Check the accounts and database in CC Switch.',
-  'catalog.info': 'Switch in CC Switch. Provider trust is independent of the login. Ownership depends on the primary account, workspace and archive rule.',
+  'catalog.info': 'Switch accounts or providers in CC Switch. Relay sync works independently of OpenAI accounts.',
   'catalog.changed': 'Account details changed. Refresh and choose again.',
   'sort.start': 'Reorder',
   'sort.finish': 'Done',
@@ -599,7 +568,7 @@ const en: Record<CopyKey, string> = {
   'preview.trustOnly': 'Trust and enable auto-sync',
   'preview.files': 'Session files',
   'preview.entries': 'Index entries',
-  'preview.apiKeyNote': 'A different API key or endpoint requires new provider and ownership approvals.',
+  'preview.apiKeyNote': 'Review the provider and sync target again after changing the API key or endpoint.',
   'preview.allProjectsNote': 'Sync covers unarchived sessions across all projects. Archived sessions follow your archive rule.',
   'nav.settings': 'Settings',
   'nav.diagnostics': 'Diagnostics',
@@ -637,6 +606,11 @@ const en: Record<CopyKey, string> = {
   'hint.recovery': 'Check whether the last update finished.',
   'hint.pausedUntrusted': 'Approving this target will resume auto-sync.',
   'routes.label': 'Session assignments',
+  'catalog.relay': 'The primary account applies only to OpenAI sync. Changing it leaves relay sync unchanged.',
+  'routes.relayFollow': 'Archives also use the relay and keep their original ownership.',
+  'routes.relayFixed': 'Archives use OpenAI and keep their original ownership.',
+  'routes.preserve': 'Keep original ownership',
+  'routes.keepOpenai': 'Keep on OpenAI',
   'routes.active': 'Unarchived sessions',
   'routes.archive': 'Archived sessions',
   'routes.endpoint': 'API URL',
@@ -651,10 +625,6 @@ const en: Record<CopyKey, string> = {
   'identity.source': 'Account source',
   'identity.current': 'Current OpenAI account',
   'identity.workspace': 'Workspace reference',
-  'identity.last': 'Last recognized OpenAI account',
-  'identity.lastNote': 'With only an API key, unarchived sessions are assigned to the last recognized OpenAI account.',
-  'identity.primary': 'Using the primary account',
-  'identity.primaryNote': 'No previous OpenAI account found. Using the primary account.',
   'identity.none': 'No OpenAI account detected',
   'stats.active': 'Unarchived',
   'stats.archived': 'Archived',
@@ -667,7 +637,7 @@ const en: Record<CopyKey, string> = {
   'meta.free': 'Free space (lowest across drives)',
   'scope.loaded': 'If Codex still shows earlier content, reopen the session.',
   'scope.context': 'When you continue a chat, Codex may still send earlier messages to the relay.',
-  'scope.note': 'Suisei updates session assignments locally and doesn’t upload chats. Other accounts on this device may see these sessions.',
+  'scope.note': 'Suisei updates local session metadata without uploading chats. Other accounts on this device may see these sessions.',
   'common.working': 'Working…',
   'common.days': 'days',
   'settings.account.title': 'Primary account and workspace',
@@ -706,8 +676,8 @@ const en: Record<CopyKey, string> = {
   'language.zh': '简体中文',
   'language.en': 'English',
   'settings.trusts.title': 'Trusted sync targets',
-  'settings.trusts.desc': 'Auto-sync applies only to approved ownership and transfer directions.',
-  'settings.trusts.scopeDetail': 'Manage ownership and transfer approvals here. Manage provider trust separately in Accounts and API providers.',
+  'settings.trusts.desc': 'Trusted targets can sync sessions from any source account.',
+  'settings.trusts.scopeDetail': 'Manage sync targets here and provider trust in Accounts and API providers.',
   'settings.trusts.empty': 'No trusted sync targets yet.',
   'settings.trusts.revoke': 'Revoke trust',
   'settings.trusts.confirmTitle': 'Revoke trust for this sync target?',
@@ -717,7 +687,6 @@ const en: Record<CopyKey, string> = {
   'settings.trusts.confirming': 'Revoke trust',
   'settings.trusts.saved': 'Sync target',
   'settings.trusts.current': 'Current',
-  'settings.trusts.owner': 'Local sessions assigned to',
   'settings.trusts.missingUrl': 'Full API URL unavailable',
   'settings.trusts.follow': 'Archives follow unarchived sessions',
   'settings.trusts.fixed': 'Archives stay with the primary account',
@@ -801,7 +770,6 @@ const en: Record<CopyKey, string> = {
   'dialog.writeBody': 'This preview hasn’t been tested on a physical Mac. It can sync, repair and recover sessions and delete backups. Permission persists after restart. New targets still need approval.',
   'settings.account.bindFirst': 'Review sync settings',
   'setup.bindHint': 'By default, archived sessions stay with this OpenAI account. Unarchived sessions follow the account you switch to.',
-  'setup.bindApiKeyHint': 'With API key only, the last recognized OpenAI account is used, or your primary account if none was recorded.',
   'hint.sessionsBusy': 'Some sessions will sync when they’re available.',
   'preview.bindRule': 'Archive rule',
   'preview.refreshing': 'Updating preview…',
@@ -852,8 +820,8 @@ const en: Record<CopyKey, string> = {
   'error.routingState': 'Can’t verify how CC Switch connects. Select the Codex provider again in CC Switch.',
   'error.routingRecovery': 'CC Switch needs to recover its connection settings. Complete recovery in CC Switch first.',
   'error.previewExpired': 'The preview expired. Review the changes again.',
-  'error.previewChanged': 'The scope changed. Review the session assignments again.',
-  'error.targetChanged': 'The sync target changed. Check the new session assignments.',
+  'error.previewChanged': 'Changes have been updated. Review them again.',
+  'error.targetChanged': 'The sync target changed. Review it again.',
   'error.tokenInvalid': 'This confirmation is no longer valid. Review the current state again.',
   'error.previewInvalid': 'This confirmation has expired. Review the changes again.',
   'error.paused': 'Auto-sync is paused. Check the target before resuming.',
@@ -902,7 +870,7 @@ const en: Record<CopyKey, string> = {
   'error.pickerFailed': 'Can’t open the folder picker. Check file access and try again.',
   'error.invalidPath': 'Can’t use this folder. Choose an accessible local folder.',
   'preview.title.ruleTrust': 'Trust this target and change the archive rule?',
-  'preview.trustScope': 'Auto-sync covers only approved owners and transfer directions.',
+  'preview.trustScope': 'Trusting this target enables automatic sync from other accounts and workspaces.',
   'preview.busyOnly': 'These or related sessions are in use. Auto-sync will retry when they’re available.',
   'preview.confirm.recoveryKeep': 'Keep changes and finish',
   'preview.retentionOff': 'Backups will no longer be deleted automatically.',
@@ -944,13 +912,10 @@ export function languageOf(snapshot: WireSnapshot, system: ResolvedLanguage): Re
 }
 
 export function sourceLabel(snapshot: WireSnapshot, t: Translate): string {
+  if (snapshot.provider === 'custom') return t('routes.preserve')
   if (snapshot.login || snapshot.source === 'current') return t('identity.current')
   if (!snapshot.primary) return t('identity.unbound')
-  switch (snapshot.source) {
-    case 'last': return t('identity.last')
-    case 'primary': return t('identity.primaryNote')
-    default: return t('identity.none')
-  }
+  return t('identity.none')
 }
 
 export function routeLabel(route: 'openai' | 'custom' | null, t: Translate): string {
@@ -992,8 +957,8 @@ export function endpointLabel(endpoint: string, t: Translate): string {
 
 export function destinations(snapshot: WireSnapshot, t: Translate) {
   const provider = snapshot.provider || null
-  const activeId = snapshot.active || (snapshot.source === 'primary' ? snapshot.primary : '')
-  const archiveId = snapshot.followArchived ? activeId : snapshot.primary || ''
+  const activeId = provider === 'custom' ? '' : snapshot.active
+  const archiveId = provider === 'custom' || snapshot.followArchived ? activeId : snapshot.primary || ''
   const archiveRoute = snapshot.followArchived ? provider : snapshot.provider ? 'openai' : null
   const activeName = providerDisplayName(snapshot, t)
   const distinguish = activeId !== archiveId && workspaceId(activeId) !== workspaceId(archiveId) &&
@@ -1034,12 +999,6 @@ export function accountText(snapshot: WireSnapshot, id: string, t: Translate, fa
 
 export function workspaceId(id: string): string {
   return / · ws-([\w-]{6})$/.exec(id)?.[1] ?? ''
-}
-
-export function transferCountText(count: number, language: ResolvedLanguage): string {
-  const n = numberText(count, language)
-  if (language === 'zh') return n + ' 个会话'
-  return n + (count === 1 ? ' session' : ' sessions')
 }
 
 export function pendingTitleText(count: number, language: ResolvedLanguage): string {
@@ -1183,7 +1142,7 @@ export function formatNotice(notice: NoticePayload, language: ResolvedLanguage):
         : 'Backup and matching sync record deleted.'
     case 'paths':
       return notice.reset
-        ? (language === 'zh' ? '已切换目录，请重新绑定主账号。' : 'Data folder changed. Set your primary account again.')
+        ? (language === 'zh' ? '已切换目录，请重新确认同步目标。' : 'Data folder changed. Review your sync target again.')
         : (language === 'zh' ? '已更改数据目录。' : 'Data folder changed.')
     case 'writes':
       return language === 'zh' ? '已允许修改本机数据。' : 'Local changes are enabled.'
@@ -1452,10 +1411,6 @@ export const backendKeys: Record<string, CopyKey> = {
   'api_trust_required': 'api.required',
   'api_trusted': 'api.trusted',
   'api_revoked': 'api.revoked',
-  'ownership_saved': 'owner.saved',
-  'ownership_required': 'owner.review',
-  'transfers_revoked': 'transfer.cleared',
-  'transfer_required': 'transfer.hint',
   'target_unconfirmed': 'error.targetUnconfirmed',
   'recovery_needed': 'error.recoveryNeeded',
   'recovery_required': 'error.recoveryNeeded',

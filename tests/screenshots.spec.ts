@@ -26,8 +26,6 @@ for (const language of ['zh','en'] as const) {
     await page.clock.setFixedTime(new Date('2026-06-08T14:34:00+08:00'))
     await desktop(page, {
       language, status:'paused', paused:true, trusted:false, followArchived:false, currentTrust:'ownership',
-      transfers:[{from:primary.id,to:current.id,count:12,reusable:true}],
-      trusts:[{id:'ownership',title:'',provider:'openai',primary:primary.id,active:current.id,rule:'fixed',current:true}],
       threads:12, archives:0, busy:0, files:12, rows:12,
       provider:'openai', providerName:'OpenAI', source:'current', endpoint:'',
       login:current.id, primary:primary.id, active:current.id, profiles:[primary,current],
@@ -45,9 +43,8 @@ for (const language of ['zh','en'] as const) {
     await expect(page.locator('html')).toHaveAttribute('lang',zh ? 'zh-CN' : 'en')
     await page.getByRole('button',{name:zh ? '查看同步目标' : 'Review sync target'}).click()
     const dialog = page.getByRole('dialog')
-    const confirm = dialog.getByRole('button',{name:zh ? '确认迁移并同步' : 'Approve and sync',exact:true})
-    await expect(confirm).toBeDisabled()
-    await dialog.getByRole('checkbox').check()
+    const confirm = dialog.getByRole('button',{name:zh ? '信任并同步' : 'Trust and sync',exact:true})
+    await expect(dialog.getByRole('checkbox')).toHaveCount(0)
     await expect(dialog).toContainText(current.email)
     await expect(dialog).toContainText(primary.email)
     await expect(dialog.locator('.impact')).toContainText('12')

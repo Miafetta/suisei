@@ -903,12 +903,19 @@ fn update_row(
     set: &[Option<String>; 3],
     guard: &[Option<String>; 3],
 ) -> Result<()> {
-    let n = conn
-        .execute(
+    let n = if set[1..] == guard[1..] {
+        conn.execute(
+            "UPDATE threads SET model_provider = ? WHERE id = ? AND model_provider IS ? \
+             AND creator_user_id IS ? AND creator_account_id IS ?",
+            params![&set[0], id, &guard[0], &guard[1], &guard[2]],
+        )
+    } else {
+        conn.execute(
             "UPDATE threads SET model_provider = ?, creator_user_id = ?, creator_account_id = ? \
-         WHERE id = ? AND model_provider IS ? AND creator_user_id IS ? AND creator_account_id IS ?",
+             WHERE id = ? AND model_provider IS ? AND creator_user_id IS ? AND creator_account_id IS ?",
             params![&set[0], &set[1], &set[2], id, &guard[0], &guard[1], &guard[2]],
         )
+    }
         .map_err(|_| anyhow!("index_write_failed"))?;
     ensure!(n == 1, "index_conflict");
     Ok(())

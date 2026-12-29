@@ -77,15 +77,16 @@ fn meta(id: &str, provider: &str) -> Vec<u8> {
 }
 fn target() -> Target {
     Target {
-        provider: "openai".into(),
-        primary: crate::Identity {
-            user: "user-main".into(),
-            account: "acct-main".into(),
-        },
-        active: crate::Identity {
-            user: "user-active".into(),
-            account: "acct-active".into(),
-        },
+        accounts: Some(crate::Accounts {
+            primary: crate::Identity {
+                user: "user-main".into(),
+                account: "acct-main".into(),
+            },
+            active: crate::Identity {
+                user: "user-active".into(),
+                account: "acct-active".into(),
+            },
+        }),
         follow_archived: true,
     }
 }

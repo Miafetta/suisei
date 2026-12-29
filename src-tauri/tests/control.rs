@@ -385,7 +385,7 @@ fn dormant_relay_queue_is_direct_but_proxy_takeover_clears_the_old_destination()
     assert_eq!(direct.provider, "custom");
     assert_eq!(direct.endpoint, "https://relay.example.test/v1");
     assert!(!direct.endpoint.contains('#'));
-    assert_eq!(direct.source, "last");
+    assert!(direct.source.is_empty());
     assert!(!direct.trusted);
     approve_provider(&mut app)?;
     let relay = app.handle("preview", "")?;
@@ -558,7 +558,7 @@ fn automatic_sync_waits_for_stability_and_never_authorizes_a_new_endpoint() -> R
     assert_eq!(fs::read(&f.file)?, original);
     approve_provider(&mut app)?;
     let p = app.handle("preview", "")?;
-    assert_eq!(p.source, "last");
+    assert!(p.source.is_empty());
     app.handle("confirm", &p.token)?;
     let db = Connection::open(f.home.join("state_5.sqlite"))?;
     db.execute("UPDATE threads SET model_provider='openai'", [])?;
@@ -1139,12 +1139,12 @@ fn display_profiles_are_complete_and_only_trusted_identities_persist() -> Result
     assert!(relay.login.is_empty());
     assert!(relay.current_trust.is_empty());
     assert_eq!(relay.primary, first.login);
-    assert_eq!(relay.active, first.login);
+    assert!(relay.active.is_empty());
     assert_eq!(relay.profiles.len(), 1);
     assert_eq!(relay.profiles[0].name, "林小明");
     assert_eq!(relay.profiles[0].email, "person@example.invalid");
     let serialized = serde_json::to_value(&relay)?;
-    assert_eq!(serialized["profiles"][0]["id"], serialized["active"]);
+    assert_eq!(serialized["profiles"][0]["id"], serialized["primary"]);
     assert_eq!(serialized["profiles"][0]["email"], "person@example.invalid");
 
     f.official_login("user-two", "second@example.invalid", "Second User")?;
@@ -1214,7 +1214,7 @@ fn trusted_display_survives_rotation_restart_and_partial_claims_until_last_revok
     let mut app = bound_service(&f)?;
     f.official_login("user-two", "two@example.invalid", "Two")?;
     let p = app.handle("preview", "")?;
-    let two = approve_new_owner(&mut app, &p)?;
+    let two = app.handle("confirm", &p.token)?;
     let p = app.handle("previewRule", "follow")?;
     let follow = app.handle("confirm", &p.token)?;
     login_as(&f.home, "user-two", "two@example.invalid", None)?;
@@ -1404,7 +1404,7 @@ fn managed_profiles_fill_multiple_trusts_even_with_shared_email_and_workspace() 
     let f = historical_fixture()?;
     let mut app = f.service()?;
     let preview = app.handle("preview", "")?;
-    let second = approve_new_owner(&mut app, &preview)?;
+    let second = app.handle("confirm", &preview.token)?;
     app.handle("pause", "")?;
     drop(app);
     clear_display_cache(&f)?;
@@ -1454,7 +1454,7 @@ fn managed_profiles_fill_multiple_trusts_even_with_shared_email_and_workspace() 
 }
 
 #[test]
-fn managed_profiles_can_resolve_a_trusted_relay_owner_but_cannot_change_it() -> Result<()> {
+fn managed_profiles_do_not_attach_an_owner_to_a_trusted_relay() -> Result<()> {
     let f = Fixture::new()?;
     let mut app = bound_service(&f)?;
     let official = app.snapshot().current_trust;
@@ -1473,10 +1473,9 @@ fn managed_profiles_can_resolve_a_trusted_relay_owner_but_cannot_change_it() -> 
     let mut app = f.service()?;
     assert!(app.snapshot().profiles.is_empty());
     db.execute_batch(r#"UPDATE providers SET meta='{"authBinding":{"source":"managed_account","authProvider":"codex_oauth","accountId":"managed-first"}}' WHERE id='history';"#)?;
-    let current = app.tick().expect("binding change should refresh the owner");
-    assert_eq!(current.profiles.len(), 1);
-    assert_eq!(current.profiles[0].name, "First");
-    assert_eq!(current.active, relay.active);
+    app.tick();
+    let current = app.snapshot();
+    assert!(current.profiles.is_empty() && current.active.is_empty());
     assert_eq!(current.current_trust, relay.current_trust);
     assert!(current.login.is_empty() && current.trusted && current.provider == "custom");
     Ok(())
@@ -2198,7 +2197,7 @@ fn emit_synthetic_snapshots_for_ts_contract_check() -> Result<()> {
     permissions.relay("contract.example")?;
     let pending = target.handle("refresh", "")?;
     println!(
-        "SYNTHETIC_SNAPSHOT_TRANSFER={}",
+        "SYNTHETIC_SNAPSHOT_RELAY={}",
         serde_json::to_string(&pending)?
     );
 
@@ -2212,18 +2211,6 @@ fn emit_synthetic_snapshots_for_ts_contract_check() -> Result<()> {
         serde_json::to_string(&app2.snapshot())?
     );
     Ok(())
-}
-
-fn approve_new_owner(
-    app: &mut Service,
-    p: &suisei::service::Snapshot,
-) -> Result<suisei::service::Snapshot> {
-    assert!(!p.transfers.is_empty() && p.current_trust.is_empty());
-    let owner = app.handle("approveOwnership", &p.token)?;
-    assert!(!owner.trusted && owner.paused && !owner.current_trust.is_empty());
-    let fresh = app.handle("preview", "")?;
-    assert_eq!(fresh.transfers, p.transfers);
-    app.handle("confirmTransfer", &fresh.token)
 }
 
 fn approve_provider(app: &mut Service) -> Result<()> {
@@ -2347,7 +2334,7 @@ fn settings_without_scope_keep_verified_binding_but_not_unchecked_old_host() -> 
 }
 
 #[test]
-fn paused_route_uses_the_last_verified_login_and_requires_its_own_consent() -> Result<()> {
+fn paused_relay_keeps_its_trust_across_login_changes() -> Result<()> {
     let f = Fixture::new()?;
     let mut app = bound_service(&f)?;
     f.relay("relay.example")?;
@@ -2363,11 +2350,11 @@ fn paused_route_uses_the_last_verified_login_and_requires_its_own_consent() -> R
     f.relay("relay.example")?;
     app.tick();
     let r = app.snapshot();
-    assert!(r.active == b.login && r.source == "last" && !r.trusted && r.paused);
+    assert!(r.active.is_empty() && r.source.is_empty() && r.trusted && r.paused);
     drop(app);
     let mut app = f.service()?;
     let resumed = app.handle("resume", "")?;
-    assert!(resumed.active == b.login && resumed.paused && !resumed.trusted);
+    assert!(resumed.active.is_empty() && !resumed.paused && resumed.trusted);
     app.tick();
     assert_eq!(fs::read(&f.file)?, original);
     Ok(())
@@ -2515,11 +2502,11 @@ fn failed_login_save_is_retried_before_reusing_an_api_only_route() -> Result<()>
     drop(lock);
     app.tick();
     let b = app.snapshot();
-    assert!(!b.active.is_empty() && b.active != a.active && b.paused && !b.trusted);
+    assert!(b.active.is_empty() && b.current_trust == a.current_trust && b.paused && b.trusted);
     drop(app);
     let mut fresh = f.service()?;
     let r = fresh.handle("resume", "")?;
-    assert!(r.active == b.active && r.paused && !r.trusted);
+    assert!(r.active.is_empty() && !r.paused && r.trusted);
     Ok(())
 }
 

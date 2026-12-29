@@ -46,7 +46,7 @@ const repairUnavailable = computed(() => !state.value.writable ||
   state.value.status === 'recovery' ||
   state.value.backup.recovery !== 'none' ||
   Boolean(state.value.backup.token) ||
-  !state.value.primary || !state.value.trusted || state.value.status === 'error' || state.value.status === 'working')
+  (!state.value.primary && state.value.provider !== 'custom') || !state.value.trusted || state.value.status === 'error' || state.value.status === 'working')
 const canRepair = computed(() => !repairUnavailable.value && !busy.value)
 const repairLocked = computed(() => busy.value && !scanning.value)
 const connectionVerified = computed(() => Boolean(state.value.provider) && !props.view.error &&
@@ -66,7 +66,7 @@ const repairHint = computed(() => {
   }
   if (state.value.status === 'working') return props.t('diagnostics.repair.blockedWorking')
   if (state.value.status === 'error') return props.t('hint.error')
-  if (!state.value.primary) return props.t('diagnostics.repair.blockedPrimary')
+  if (!state.value.primary && state.value.provider !== 'custom') return props.t('diagnostics.repair.blockedPrimary')
   if (!state.value.trusted) return props.t('diagnostics.repair.blockedUntrusted')
   return props.t('diagnostics.repair.hintShort')
 })
@@ -179,12 +179,12 @@ watch(() => props.view.preview, (preview, previous) => {
     </button>
     <div class="row">
       <User class="ico" aria-hidden="true" />
-      <span class="grow"><b>{{ t('identity.source') }}</b></span>
+      <span class="grow"><b>{{ t(state.provider === 'custom' ? 'routes.label' : 'identity.source') }}</b></span>
       <span class="right">{{ sourceLabel(state, t) }}</span>
     </div>
   </div>
 
-  <template v-if="state.primary">
+  <template v-if="state.primary || state.provider === 'custom'">
     <div class="panel repair-entry">
       <button type="button" class="row" :disabled="!canRepair" @click="openRepair(false)">
         <MessageSquare class="ico" aria-hidden="true" />
@@ -228,7 +228,7 @@ watch(() => props.view.preview, (preview, previous) => {
           </dd>
         </div>
         <div class="fact">
-          <dt>{{ t('identity.source') }}</dt>
+          <dt>{{ t(state.provider === 'custom' ? 'routes.label' : 'identity.source') }}</dt>
           <dd>{{ sourceLabel(state, t) }}</dd>
         </div>
         <div class="fact">

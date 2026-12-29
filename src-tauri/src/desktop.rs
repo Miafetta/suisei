@@ -81,10 +81,8 @@ fn valid_external(action: &str, value: &str) -> bool {
         }
         "enableWrites" => value == "yes",
         "autostart" => matches!(value, "true" | "false"),
-        "confirm" | "confirmTransfer" | "approveOwnership" | "revokeTransfers" | "confirmPaths"
-        | "repair" | "retention" | "deleteBackup" | "recover" | "previewRepair" | "revoke" => {
-            !value.trim().is_empty()
-        }
+        "confirm" | "confirmPaths" | "repair" | "retention" | "deleteBackup" | "recover"
+        | "previewRepair" | "revoke" => !value.trim().is_empty(),
         _ => false,
     }
 }
@@ -188,7 +186,7 @@ fn build_menu(app: &AppHandle, snap: Option<&Snapshot>) -> tauri::Result<Menu<Wr
     let pause = item(
         "pause",
         tr(is_en, "暂停自动同步", "Pause auto-sync"),
-        snap.is_some_and(|s| !s.paused && !s.primary.is_empty() && s.writable),
+        snap.is_some_and(|s| !s.paused && s.writable),
     )?;
     let resume = item(
         "resume",
@@ -262,7 +260,7 @@ fn notification_body(
     Some(match current {
         NotifyState::ApprovalNeeded => tr(
             is_en,
-            "新同步目标待确认。请在「同步概览」核对会话归属。",
+            "请在「同步概览」确认新的同步目标。",
             "Review the new sync target in Overview.",
         ),
         NotifyState::RecoveryNeeded => tr(
@@ -799,13 +797,10 @@ mod tests {
         assert!(valid_external("previewRule", "follow"));
         assert!(valid_external("previewBind", "fixed"));
         assert!(!valid_external("previewBind", "other"));
-        for action in [
-            "trustProvider",
-            "revokeProvider",
-            "revokeTransfers",
-            "approveOwnership",
-            "confirmTransfer",
-        ] {
+        for obsolete in ["revokeTransfers", "approveOwnership", "confirmTransfer"] {
+            assert!(!valid_external(obsolete, &"a".repeat(43)));
+        }
+        for action in ["trustProvider", "revokeProvider"] {
             assert!(valid_external(action, &"a".repeat(43)));
             assert!(!valid_external(action, ""));
         }
@@ -959,7 +954,7 @@ mod tests {
         assert_eq!(prev, Some(NotifyState::None));
         let body_zh = notification_body(prev, &approval_waiting, false, false).unwrap();
         let body_en = notification_body(prev, &approval_waiting, false, true).unwrap();
-        assert!(body_zh.contains("新同步目标"));
+        assert!(body_zh.contains("新的同步目标"));
         assert!(body_en.contains("new sync target"));
         assert!(!body_zh.contains("Private Relay") && !body_zh.contains("relay.example"));
         assert!(!body_en.contains("Private Relay") && !body_en.contains("relay.example"));

@@ -10,7 +10,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const FORMAT: &str = "suisei/settings";
 const MAX_SETTINGS: u64 = 1024 * 1024;
 
@@ -267,11 +267,28 @@ pub(super) fn load_with_home(dir: &Path, home: Option<&Path>) -> Result<(Setting
     let mut settings: Settings =
         serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("settings_invalid"))?;
     let upgrade = settings.version == 1 && settings.format.is_empty();
+    let v2 = settings.version == 2;
+    if v2 {
+        settings.version = VERSION;
+    }
     if upgrade {
         settings.version = VERSION;
         settings.format = FORMAT.into();
     }
     settings.validate()?;
+    if v2 {
+        for item in &mut settings.trusts {
+            item.transfers.clear();
+        }
+        // Save legacy relays together with their verified replacements in reconcile_api.
+        if !settings.trusts.iter().any(ListItem::legacy_relay) {
+            ensure!(
+                fs::read(&path).is_ok_and(|current| current == bytes),
+                "settings_invalid"
+            );
+            save(dir, &settings)?;
+        }
+    }
     if upgrade {
         crate::storage::preflight_upgrade(dir).map_err(|_| anyhow::anyhow!("backup_invalid"))?;
         let retained = home.and_then(|root| super::directory::legacy_primary(root, &settings));
@@ -516,7 +533,7 @@ mod tests {
         let dir = temp.path();
         let path = settings_path(dir);
         for (key, value) in [
-            ("version", 3.into()),
+            ("version", (VERSION + 1).into()),
             ("format", "foreign".into()),
             ("retention", 6.into()),
             ("extra", true.into()),

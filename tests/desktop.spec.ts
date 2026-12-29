@@ -88,7 +88,7 @@ test('zero-change untrusted target states auto-sync consequence explicitly', asy
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText('信任此目标并开启自动同步？')
   await expect(dialog).toContainText('本次不更改会话。')
-  await expect(dialog).toContainText('已授权的归属和迁移方向')
+  await expect(dialog).toContainText('来自其他账号和工作区的会话也会自动同步')
   await expect(dialog).toContainText('所有项目的未归档会话')
   await expect(dialog.getByRole('button',{name:'信任并开启自动同步'})).toBeEnabled()
   await page.keyboard.press('Escape')
@@ -158,22 +158,23 @@ test('workspace changes keep the rebind action even for identical profiles',asyn
   await expect(dialog.getByRole('button',{name:'预览主账号变更'})).toBeEnabled()
 })
 
-test('long names and complete emails wrap in a small English preview, no cross-account substitution',async ({page})=>{
+test('small English relay preview wraps the endpoint and hides cached accounts',async ({page})=>{
   await page.setViewportSize({width:540,height:480})
   const active = {...mei,name:'Ellis-Wong'.repeat(6),email:'local'.repeat(12)+'@example.net'}
   await desktop(page,{...official,language:'en',provider:'custom',providerName:'Very Long Synthetic Gateway Name',login:'',active:active.id,profiles:[active,lin],
     endpoint:'https://relay.example:8443/team-alpha/openai/v1',trusted:false,status:'waiting',paused:true})
   const rows=page.locator('.routes .row')
-  await expect(rows.first()).toContainText(active.email)
+  await expect(rows.first()).toContainText('Keep original ownership')
   await expect(rows.first()).toContainText('https://relay.example:8443/team-alpha/openai/v1')
-  await expect(rows.last()).toContainText(lin.email)
-  await expect(rows.last()).not.toContainText(active.email)
+  await expect(rows.last()).toContainText('Keep original ownership')
+  await expect(page.locator('.routes')).not.toContainText(lin.email)
+  await expect(page.locator('.routes')).not.toContainText(active.email)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(540)
   await page.locator('.actions button.primary').first().click()
   const dialog=page.getByRole('dialog')
-  await expect(dialog).toContainText(active.name)
-  await expect(dialog).toContainText(active.email)
-  await expect(dialog).toContainText(lin.email)
+  await expect(dialog).not.toContainText(active.name)
+  await expect(dialog).not.toContainText(active.email)
+  await expect(dialog).not.toContainText(lin.email)
   expect(await dialog.locator('.dialog-scroll').evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true)
   await expect(dialog.locator('.dialog-foot button').last()).toBeInViewport()
 })
@@ -238,8 +239,7 @@ test('trusted destinations show real names, full URLs, host-only fallback, singl
   await rows.nth(2).getByRole('button', {name: 'Team Gateway（https://gw.example:8443/team-b/v1）的更多操作'}).click()
   await page.getByRole('menuitem', {name: '撤销信任'}).click()
   await expect(dialog.locator('.trust-revoke-target svg.provider-icon')).toHaveCount(1)
-  await expect(dialog.locator('.trust-account')).toContainText('本地会话归属')
-  await expect(dialog.locator('.trust-account')).toContainText(mei.email)
+  await expect(dialog.locator('.trust-account')).toHaveCount(0)
   await expect(dialog).toContainText('下次同步到此目标前需要重新确认')
   await expect(dialog).not.toContainText('立即暂停')
   await dialog.getByRole('button', {name: '取消'}).click()
@@ -836,16 +836,17 @@ test('macOS backup reveal uses Finder wording',async ({page})=>{
   await expect(page.getByRole('button',{name:/Show backup from .* in Finder/})).toBeVisible()
 })
 
-test('only explicit primary fallback can use the primary account for active history',async ({page})=>{
+test('relay keeps session ownership even with a primary account and cached identity',async ({page})=>{
   await desktop(page,{...official,login:'',active:'',source:'',status:'error',provider:'',providerName:''})
   const route = page.locator('.routes .row').first()
   await expect(page.locator('.status h1')).toContainText('同步遇到问题')
   await expect(route).toHaveCount(0)
   await page.evaluate(()=>(window as any).pushSnapshot({provider:'custom',providerName:'Fallback GW',status:'waiting'}))
-  await expect(route).toContainText('未识别')
+  await expect(route).toContainText('保留原有归属')
   await expect(route).not.toContainText(lin.email)
-  await page.evaluate(()=>(window as any).pushSnapshot({provider:'custom',providerName:'Fallback GW',status:'waiting',source:'primary'}))
-  await expect(route).toContainText(lin.email)
+  await page.evaluate(id=>(window as any).pushSnapshot({provider:'custom',providerName:'Fallback GW',status:'waiting',active:id,login:id}),lin.id)
+  await expect(route).toContainText('保留原有归属')
+  await expect(route).not.toContainText(lin.email)
 })
 
 test('archive settings wait for approval and trust revocation is explicit',async ({page})=>{
@@ -1366,30 +1367,28 @@ test('a relay never inherits the primary label or missing-account placeholder', 
   await expect(rows.last().locator('.trust-account,.primary-tag,.trust-archive')).toHaveCount(0)
   await rows.last().getByRole('button').click()
   await page.getByRole('menuitem').click()
-  await expect(dialog.locator('.trust-account')).toContainText('本地会话归属')
-  await expect(dialog.locator('.trust-account')).not.toContainText('主账号')
+  await expect(dialog.locator('.trust-account')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(rows).toHaveCount(2)
   expect(await calls(page)).toEqual(['status/'])
 })
 
-test('same URL distinguishes local session owners and identical labels distinguish workspaces', async ({page}) => {
+test('same URL distinguishes archive rules without revealing legacy owners, and OpenAI shows workspaces', async ({page}) => {
   const second = {...lin,id:'user-M7xA4s · ws-6uJ3Gh'}
   const relay = {...officialTrust, title:'', provider:'custom' as const,
     providerName:'Test Gateway', endpoint:'https://relay.example/v1'}
   await desktop(page,{...official,active:second.id,login:second.id,profiles:[lin,second],
-    trusts:[relay,{...relay,id:'second',active:second.id}]})
+    trusts:[relay,{...relay,id:'second',active:second.id,rule:'follow'}]})
   const routes = page.locator('.routes .row')
   await expect(routes.first()).toContainText('6uJ3Gh')
   await expect(routes.last()).toContainText('3vB_9X')
   await nav(page,'设置')
   await page.getByRole('button',{name:/已信任的同步目标/}).click()
   const rows = page.getByRole('dialog').locator('.trust-row')
-  await expect(rows.first()).toContainText('本地会话归属')
-  await expect(rows.first()).toContainText('3vB_9X')
-  await expect(rows.last()).toContainText('6uJ3Gh')
-  await expect(rows.first()).not.toContainText(/user-|ws-|主账号/)
-  await expect(rows.first().getByRole('button')).toHaveAccessibleName(/3vB_9X/)
+  await expect(rows.first()).toContainText('固定到 OpenAI')
+  await expect(rows.last()).toContainText('归档跟随未归档会话')
+  await expect(page.getByRole('dialog')).not.toContainText(/3vB_9X|6uJ3Gh|user-|ws-/)
+  await expect(rows.first().getByRole('button')).toHaveAccessibleName(/固定到 OpenAI/)
 })
 
 test('sign-in without a username falls back to the mailbox only at display time', async ({page}) => {
@@ -1418,7 +1417,7 @@ test('all sessions busy stays distinct from a completed sync and never asks for 
 })
 
 test('no primary account is not an account source, and readonly controls explain local restrictions', async ({page}) => {
-  await desktop(page, {status:'setup', source:'primary', primary:'', active:'', login:''})
+  await desktop(page, {status:'setup', provider:'openai', providerName:'OpenAI', source:'', primary:'', active:'', login:''})
   await nav(page,'诊断工具')
   await expect(page.locator('#content')).toContainText('尚未绑定主账号')
   await expect(page.locator('#content')).not.toContainText('使用主账号')
@@ -1504,7 +1503,7 @@ test('relay consent and expired preview reason stay beside the action in compact
   await page.emulateMedia({colorScheme:'dark'})
   for (const language of ['zh','en'] as const) {
     const zh = language === 'zh'
-    await desktop(page,{language,primary:lin.id,active:mei.id,profiles:[lin,mei],source:'last',
+    await desktop(page,{language,primary:lin.id,active:mei.id,profiles:[lin,mei],source:'',
       providerName:'Northstar',threads:42,archives:9,busy:3,busyTitles:['网络拥塞控制实验','整理项目说明与发布记录']})
     await expect(page.locator('.provider .led')).toHaveCount(0)
     const opener=page.locator('main .actions .primary')
@@ -1623,7 +1622,7 @@ test('folder reset and both pickers require a review before changing settings', 
   }
   await modal.locator('.primary').click()
   await expect(modal).toHaveCount(0)
-  await expect(page.locator('#toast')).toContainText('请重新绑定主账号')
+  await expect(page.locator('#toast')).toContainText('请重新确认同步目标')
   expect(await calls(page)).toEqual(['status/','pickHome/','cancel/','pickCc/','cancel/','resetPaths/','confirmPaths/folders'])
 })
 
@@ -1709,7 +1708,7 @@ test('default binding and relay previews fit the privacy and impact text above t
   for (const binding of [true,false]) {
     await desktop(page, binding
       ? {...official,primary:'',trusted:false,status:'setup',paused:true,threads:24,files:18,rows:24}
-      : {primary:lin.id,active:mei.id,profiles:[lin,mei],source:'last',status:'confirm'})
+      : {primary:lin.id,active:mei.id,profiles:[lin,mei],source:'',status:'confirm'})
     await page.getByRole('button',{name:binding ? /预览同步设置/ : /查看同步目标/}).click()
     const dialog = page.getByRole('dialog')
     await expect(dialog.locator('details,summary')).toHaveCount(0)

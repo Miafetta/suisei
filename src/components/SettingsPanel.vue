@@ -30,8 +30,6 @@ const dialog = ref<SettingsDialog>(null)
 const trustList = ref<InstanceType<typeof Layer>>()
 let trustScroll = 0
 const revokeId = ref<string | null>(null)
-const clearOnly = ref(false)
-const directionCount = computed(() => state.value.trusts.find(t => t.id === revokeId.value)?.transferCount ?? 0)
 const currentRule = computed<Rule>(() => state.value.followArchived ? 'follow' : 'fixed')
 const allowed = computed(() => state.value.writable && state.value.backup.recovery === 'none' &&
   state.value.status !== 'recovery' && state.value.status !== 'working' && state.value.status !== 'error')
@@ -62,7 +60,7 @@ async function applyOrder() {
 }
 const revokeTarget = computed(() => targets.value.find(item => item.id === revokeId.value))
 const ruleOptions = computed(() => [
-  { value: 'fixed', label: props.t('settings.rule.fixedTitle') },
+  { value: 'fixed', label: props.t(state.value.provider === 'custom' ? 'routes.keepOpenai' : 'settings.rule.fixedTitle') },
   { value: 'follow', label: props.t('settings.rule.followTitle') },
 ])
 const ruleBlockedReason = computed(() => {
@@ -96,7 +94,7 @@ const primaryText = computed(() => accountText(state.value, state.value.primary,
 const loginText = computed(() => accountText(state.value, state.value.login, props.t, 'settings.account.loginUnknown'))
 const sameAccount = computed(() => Boolean(state.value.login && state.value.login === state.value.primary))
 const missingProfiles = computed(() => targets.value.some(item =>
-  item.missingProfile && (item.provider === 'openai' || item.needsOwner)))
+  item.missingProfile && item.provider === 'openai'))
 const revokeTitle = computed(() => revokeTitleText(
   revokeTarget.value?.hasKnownName && revokeTarget.value.provider !== 'openai' &&
   targets.value.filter(item => item.heading === revokeTarget.value?.heading).length === 1
@@ -118,7 +116,6 @@ function closeDialog() { if (!busy.value) dialog.value = null }
 function askRevoke(id: string) {
   if (changesBlocked.value) return
   trustScroll = trustList.value?.body?.scrollTop ?? 0
-  clearOnly.value = false
   revokeId.value = id
   dialog.value = 'revoke'
 }
@@ -161,7 +158,7 @@ async function bindPrimary() {
 async function confirmRevoke() {
   const target = revokeTarget.value
   if (!target || changesBlocked.value) return
-  if (await (clearOnly.value ? props.session.revokeTransfers(target.id) : props.session.revoke(target.id))) {
+  if (await props.session.revoke(target.id)) {
     revokeId.value = null
     dialog.value = null
   }
@@ -190,11 +187,11 @@ watch(() => props.view.preview, preview => {
         <User class="ico" aria-hidden="true" />
         <span class="grow">
           <b>{{ t(state.catalog ? 'catalog.title' : 'settings.account.primary') }}</b>
-          <small class="account-text"><template v-if="state.catalog && state.primary">{{ t('settings.account.primary') }}　</template>{{ primaryText }}</small>
+          <small v-if="state.primary || state.provider !== 'custom'" class="account-text"><template v-if="state.catalog && state.primary">{{ t('settings.account.primary') }}　</template>{{ primaryText }}</small>
         </span>
         <ChevronRight class="ico sm chev" aria-hidden="true" />
       </button>
-      <div v-if="state.primary" class="row">
+      <div v-if="state.primary || state.provider === 'custom'" class="row">
         <Archive class="ico" aria-hidden="true" />
         <span class="grow">
           <b>{{ t('routes.archive') }}</b>
@@ -354,7 +351,7 @@ watch(() => props.view.preview, preview => {
       v-else-if="dialog === 'revoke'"
       key="revoke"
       :icon="ShieldOff"
-      :title="clearOnly ? t('transfer.clear') : revokeTitle"
+      :title="revokeTitle"
       :close-label="t('nav.close')"
       :locked="busy"
       @close="cancelRevoke"
@@ -367,16 +364,12 @@ watch(() => props.view.preview, preview => {
         </span>
         <TrustedTarget :item="revokeTarget" :t="t" detailed />
       </div>
-      <label v-if="directionCount" class="row">
-        <span class="grow"><b>{{ t('transfer.clear') }}</b><small>{{ t('transfer.savedCount') }} {{ directionCount }}</small></span>
-        <input type="checkbox" v-model="clearOnly" :disabled="changesBlocked" />
-      </label>
-      <p class="alert">{{ clearOnly ? t('transfer.clearNote') : revokeNote }}</p>
-      <p v-if="!clearOnly && revokeTarget?.provider === 'custom' && view.state.providerTrusted !== undefined" class="sub">{{ t('api.revokeOwner') }}</p>
+      <p class="alert">{{ revokeNote }}</p>
+      <p v-if="revokeTarget?.provider === 'custom' && view.state.providerTrusted !== undefined" class="sub">{{ t('api.revokeTarget') }}</p>
       <p v-if="working" class="sub" role="status">{{ t('settings.changesBlocked') }}</p>
       <template #footer>
         <button type="button" class="action" :disabled="busy" @click="cancelRevoke">{{ t('preview.cancel') }}</button>
-        <button type="button" class="action primary destructive" :disabled="changesBlocked || !revokeTarget || (clearOnly && !directionCount)" @click="confirmRevoke">{{ t(clearOnly ? 'transfer.clear' : 'settings.trusts.confirming') }}</button>
+        <button type="button" class="action primary destructive" :disabled="changesBlocked || !revokeTarget" @click="confirmRevoke">{{ t('settings.trusts.confirming') }}</button>
       </template>
     </Layer>
 

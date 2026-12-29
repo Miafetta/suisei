@@ -223,8 +223,7 @@ fn choose_offline_when_signed_out_and_while_using_an_api() -> Result<()> {
         assert!(after.paused && after.trusts.is_empty() && after.login.is_empty());
         if api {
             let preview = app.handle("preview", "")?;
-            assert_eq!(preview.source, "primary");
-            assert_eq!(preview.active, chosen.label);
+            assert!(preview.source.is_empty() && preview.active.is_empty());
             app.handle("cancel", "")?;
         } else {
             assert!(app.handle("preview", "").is_err());
@@ -243,7 +242,7 @@ fn ordering_only_permutes_existing_grants_and_survives_restart() -> Result<()> {
     for user in ["user-two", "user-three"] {
         login(&f.home, user)?;
         let p = app.handle("preview", "")?;
-        approve_new_owner(&mut app, &p)?;
+        app.handle("confirm", &p.token)?;
     }
     let s = app.snapshot();
     let before: Vec<_> = s.trusts.iter().map(|x| x.id.clone()).collect();
@@ -312,6 +311,32 @@ fn directory_never_displays_credentials_repeated_in_profile_fields() -> Result<(
     assert_eq!(now.catalog.accounts.len(), 3);
     assert!(now.catalog.accounts.iter().all(|a| a.name.is_empty()));
     assert!(!serde_json::to_string(&now)?.contains(KEY));
+    Ok(())
+}
+
+#[test]
+fn setting_an_openai_primary_does_not_pause_or_reassign_a_trusted_relay() -> Result<()> {
+    let f = Fixture::new()?;
+    f.relay("sample.example")?;
+    add_catalog(&f)?;
+    let mut app = f.service()?;
+    approve_provider(&mut app)?;
+    let preview = app.handle("preview", "")?;
+    let before = app.handle("confirm", &preview.token)?;
+    let file = fs::read(&f.file)?;
+    assert!(before.primary.is_empty() && before.trusted);
+    let account = before
+        .catalog
+        .accounts
+        .iter()
+        .find(|a| a.name == "Second")
+        .unwrap();
+    let after = app.handle("selectPrimary", &account.key)?;
+    assert!(!after.primary.is_empty() && after.active.is_empty());
+    assert!(after.trusted && !after.paused);
+    assert_eq!(before.current_trust, after.current_trust);
+    assert_eq!(after.trusts, before.trusts);
+    assert_eq!(fs::read(&f.file)?, file);
     Ok(())
 }
 

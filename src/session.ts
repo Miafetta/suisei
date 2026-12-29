@@ -26,12 +26,17 @@ function fingerprint(snapshot: WireSnapshot): string {
   return JSON.stringify([
     snapshot.status, snapshot.home, snapshot.cc, snapshot.primary, snapshot.login, snapshot.active,
     snapshot.provider, snapshot.endpoint, snapshot.source, snapshot.followArchived, snapshot.writable,
-    snapshot.providerTrusted, snapshot.transfers, snapshot.currentTrust,
+    snapshot.providerTrusted, snapshot.currentTrust,
     snapshot.trusted, snapshot.paused, snapshot.threads, snapshot.archives, snapshot.files, snapshot.rows,
     snapshot.busy, snapshot.repairs, snapshot.retention, snapshot.retentionCount, snapshot.token,
     snapshot.backup.recovery, snapshot.backup.token,
     snapshot.pathChange,
   ])
+}
+
+export function canChooseArchiveRule({kind, before}: Preview): boolean {
+  return kind === 'sync' && !!before.catalog && !before.trusted &&
+    (before.provider === 'custom' || (!!before.primary && !before.trusts.length))
 }
 
 export function previewCurrent(preview: Preview, state: WireSnapshot): boolean {
@@ -62,7 +67,7 @@ export class Session {
 
   private async send(action: ControlAction, value: string): Promise<unknown> {
     const phase = action === 'sessions' ? 'scan' : action === 'repair' ? 'repair' :
-      action === 'confirm' || action === 'confirmTransfer' ? 'sync' : ['preview', 'previewRule', 'previewBind'].includes(action) ? 'check' : null
+      action === 'confirm' ? 'sync' : ['preview', 'previewRule', 'previewBind'].includes(action) ? 'check' : null
     if (!phase) return this.desktop.send(action, value)
     const v = this.view
     if (phase === 'repair') v.repairProgress = { phase, processed: 0, total: v.state.threads }
@@ -93,7 +98,7 @@ export class Session {
       // The worker's error snapshot can arrive while its command is still pending.
       v.state = {
         ...v.state, status: 'error', message: cause, provider: '', providerName: '', active: '', login: '',
-        endpoint: '', providerTrusted: false, transfers: [], trusted: false, currentTrust: '', source: '', profiles: [], busyTitles: [],
+        endpoint: '', providerTrusted: false, trusted: false, currentTrust: '', source: '', profiles: [], busyTitles: [],
         threads: 0, archives: 0, rows: 0, files: 0, busy: 0, token: '',
       }
     }
@@ -170,7 +175,7 @@ export class Session {
   previewSync() { return this.providePreview('sync', 'preview', '') }
   previewFirstRule(rule: Rule) {
     const v = this.view
-    if (v.preview?.kind !== 'sync' || v.preview.before.trusts.length || !v.preview.before.primary ||
+    if (!v.preview || !canChooseArchiveRule(v.preview) ||
       (rule !== 'follow' && rule !== 'fixed')) return Promise.resolve(false)
     return this.providePreview('sync', 'previewRule', rule, true)
   }
@@ -256,7 +261,7 @@ export class Session {
     }
   }
 
-  async confirm(decision: 'sync' | 'ownership' | 'transfer' = 'sync'): Promise<boolean> {
+  async confirm(): Promise<boolean> {
     const v = this.view
     const p = v.preview
     if (!this.idle() || !p || !validToken(p.token) || !previewCurrent(p, v.state)) return false
@@ -268,11 +273,8 @@ export class Session {
     if (p.kind === 'deleteBackup' && v.state.backup.entries.findIndex(item => item.id === p.arg) <= 0) return false
     const sync = ['sync', 'bind', 'rule'].includes(p.kind)
     if (sync && p.verified.provider === 'custom' && p.verified.providerTrusted === false) return false
-    const required = sync && p.verified.transfers?.length ? (p.verified.currentTrust ? 'transfer' : 'ownership') : 'sync'
-    if (decision !== required) return false
-    const approval = decision === 'ownership' ? 'approveOwnership' : decision === 'transfer' ? 'confirmTransfer' : 'confirm'
     const action = {
-      sync: approval, bind: approval, rule: approval, repair: 'repair',
+      sync: 'confirm', bind: 'confirm', rule: 'confirm', repair: 'repair',
       retention: 'retention', recovery: 'recover', deleteBackup: 'deleteBackup', paths: 'confirmPaths',
     } as const
     p.busy = true
@@ -285,7 +287,7 @@ export class Session {
       if (!isSnapshot(result)) throw new Error('MALFORMED')
       v.state = result
       v.preview = null
-      v.notice = decision === 'ownership' ? null : this.buildConfirmNotice(p, result)
+      v.notice = this.buildConfirmNotice(p, result)
       return true
     } catch (cause) {
       this.discardPreview()
@@ -458,11 +460,6 @@ export class Session {
     try { await this.desktop.send('cancelScan', '') }
     catch (cause) { if (this.view.busy === 'sessions') this.fail(cause) }
   }
-  revokeTransfers(id: string) {
-    if (!this.view.state.trusts.some(t => t.id === id && t.transferCount)) return Promise.resolve(false)
-    return this.run('revokeTransfers', id)
-  }
-
   revoke(id: string) {
     if (!this.view.state.trusts.some(trust => trust.id === id)) return Promise.resolve(false)
     const isCurrent = id === this.view.state.currentTrust

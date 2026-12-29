@@ -27,7 +27,6 @@ export interface TrustedTargetView {
   archive: string
   current: boolean
   primary: boolean
-  needsOwner: boolean
   needsWorkspace: boolean
   needsRule: boolean
   missingProfile: boolean
@@ -73,11 +72,12 @@ function parseEntry(entry: TrustEntry, state: WireSnapshot, t: Translate): Trust
     hasKnownName = Boolean(cleaned)
   }
 
+  if (provider === 'custom') { primary = ''; active = '' }
   const profile = profileDisplay(state, active)
   const account = profile?.text || t('identity.missing')
   let archive = ''
   if (rule) {
-    archive = t(rule === 'follow' ? 'settings.trusts.follow' : 'settings.trusts.fixed')
+    archive = t(rule === 'follow' ? 'settings.trusts.follow' : provider === 'custom' ? 'routes.keepOpenai' : 'settings.trusts.fixed')
     const pinnedProfile = rule === 'fixed' && primary && primary !== active ? profileDisplay(state, primary) : null
     if (pinnedProfile) archive += ' · ' + pinnedProfile.name
   }
@@ -92,7 +92,6 @@ function parseEntry(entry: TrustEntry, state: WireSnapshot, t: Translate): Trust
     endpointNote,
     account: active || provider === 'openai' ? account : '',
     primary: provider === 'openai' && Boolean(active && active === state.primary),
-    needsOwner: provider === 'custom' && state.providerTrusted !== undefined,
     needsWorkspace: false,
     needsRule: false,
     workspace: workspaceId(active),
@@ -137,9 +136,8 @@ export function trustedTargets(state: WireSnapshot, t: Translate): TrustedTarget
       }
     }
     addLayer(item => item.endpoint || item.host)
-    addLayer(item => item.account, item => { item.needsOwner = true })
+    addLayer(item => item.account)
     addLayer(item => item.workspace ? `${t('identity.workspace')} ${item.workspace}` : '', item => {
-      item.needsOwner = true
       item.needsWorkspace = true
     })
     addLayer(item => item.archive, item => { item.needsRule = true })
@@ -194,8 +192,8 @@ const showWorkspace = computed(() => (props.detailed || props.item.needsWorkspac
     <small v-if="item.endpoint" class="trust-url">{{ item.endpoint }}</small>
     <small v-if="item.endpoint && item.endpoint.includes('•••')" class="trust-url trust-redacted">{{ t('routes.endpointRedacted') }}</small>
     <small v-else-if="!item.endpoint && item.endpointNote" class="trust-url trust-note">{{ item.endpointNote }}</small>
-    <small v-if="item.account && (item.provider !== 'custom' || item.needsOwner || detailed)" class="trust-account">
-      <template v-if="item.provider === 'custom'">{{ t('settings.trusts.owner') }} · </template>{{ item.account }}<template v-if="showWorkspace"> · {{ t('identity.workspace') }} <span class="account-workspace">{{ item.workspace }}</span></template>
+    <small v-if="item.account" class="trust-account">
+      {{ item.account }}<template v-if="showWorkspace"> · {{ t('identity.workspace') }} <span class="account-workspace">{{ item.workspace }}</span></template>
     </small>
     <small v-if="(item.needsRule || detailed) && item.archive" class="trust-archive">{{ item.archive }}</small>
   </span>

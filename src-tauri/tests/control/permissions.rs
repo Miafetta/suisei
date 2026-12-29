@@ -6,7 +6,7 @@ fn relay(f: &Fixture) -> Result<Service> {
     f.relay("tide.example")?;
     approve_provider(&mut app)?;
     let p = app.handle("preview", "")?;
-    assert!(p.transfers.is_empty());
+    assert!(p.active.is_empty() && p.source.is_empty());
     app.handle("confirm", &p.token)?;
     Ok(app)
 }
@@ -46,7 +46,7 @@ fn switch_user(f: &Fixture, app: &mut Service) -> Result<Snapshot> {
 }
 
 #[test]
-fn trusting_a_provider_does_not_assign_ownership_start_sync_or_approve_a_transfer() -> Result<()> {
+fn provider_trust_alone_never_authorizes_sync() -> Result<()> {
     let f = Fixture::new()?;
     let mut app = bound_service(&f)?;
     app.handle("pause", "")?;
@@ -65,14 +65,6 @@ fn trusting_a_provider_does_not_assign_ownership_start_sync_or_approve_a_transfe
     assert_eq!(a.backup.entries.len(), initial.backup.entries.len());
     assert_eq!(old, fs::read(&f.file)?);
     let p = app.handle("preview", "")?;
-    assert_eq!(
-        app.handle("confirmTransfer", &p.token)
-            .unwrap_err()
-            .to_string(),
-        "preview_changed"
-    );
-    assert_eq!(old, fs::read(&f.file)?);
-    let p = app.handle("preview", "")?;
     let ok = app.handle("confirm", &p.token)?;
     assert!(provider(&ok).authorized && ok.trusted && ok.provider_trusted);
     let no = app.handle("revoke", &ok.current_trust)?;
@@ -87,151 +79,136 @@ fn trusting_a_provider_does_not_assign_ownership_start_sync_or_approve_a_transfe
 }
 
 #[test]
-fn account_switch_keeps_service_only_and_revoke_cascades_without_revival() -> Result<()> {
+fn relay_trust_is_independent_of_login_and_revocation_cascades() -> Result<()> {
     let f = Fixture::new()?;
     let mut app = relay(&f)?;
     let a = app.snapshot();
-    let original = fs::read(&f.file)?;
     let b = switch_user(&f, &mut app)?;
-    assert_eq!(provider(&a).key, provider(&b).key);
-    assert!(b.provider_trusted && provider(&b).trusted && !provider(&b).authorized && !b.trusted);
-    assert_eq!(b.transfers.len(), 1);
-    assert_eq!(b.transfers[0].count, 1);
-    assert_eq!(
-        (&b.transfers[0].from, &b.transfers[0].to),
-        (&a.active, &b.active)
-    );
+    assert_eq!(a.current_trust, b.current_trust);
+    assert!(provider(&b).authorized && b.trusted && b.active.is_empty());
+    let t = b.trusts.iter().find(|t| t.current).unwrap();
+    assert!(t.active.is_empty() && t.primary.is_empty());
+    let original = fs::read(&f.file)?;
+    move_index(&f, "other", "another-workspace")?;
     settle(&mut app);
+    assert_eq!(owner(&f)?, ("other".into(), "another-workspace".into()));
     assert_eq!(fs::read(&f.file)?, original);
-    let p = app.handle("preview", "")?;
-    assert_eq!(
-        app.handle("confirm", &p.token).unwrap_err().to_string(),
-        "ownership_required"
-    );
-    assert_eq!(owner(&f)?.0, "user-one");
-    let p = app.handle("preview", "")?;
-    assert_eq!(
-        app.handle("confirmTransfer", &p.token)
-            .unwrap_err()
-            .to_string(),
-        "ownership_required"
-    );
-    let p = app.handle("preview", "")?;
-    let own = app.handle("approveOwnership", &p.token)?;
-    assert!(provider(&own).authorized && own.paused && !own.trusted && own.provider_trusted);
-    assert_eq!(own.last_sync, a.last_sync);
-    assert_eq!(own.backup.entries.len(), a.backup.entries.len());
-    assert_eq!(original, fs::read(&f.file)?);
-    assert_eq!(owner(&f)?.0, "user-one");
-    drop(app);
-    let mut app = f.service()?;
-    assert!(app.handle("resume", "")?.paused);
-    let p = app.handle("preview", "")?;
-    assert_eq!(
-        app.handle("confirm", &p.token).unwrap_err().to_string(),
-        "transfer_required"
-    );
-    let p = app.handle("preview", "")?;
-    let ok = app.handle("confirmTransfer", &p.token)?;
-    assert!(ok.trusted && provider(&ok).authorized && ok.transfers.is_empty());
-    assert_eq!(owner(&f)?.0, "user-two");
-    assert_eq!(ok.trusts.len(), 3);
-    assert_eq!(
-        ok.trusts.iter().find(|t| t.current).unwrap().transfer_count,
-        1
-    );
-    let cleared = app.handle("revokeTransfers", &ok.current_trust)?;
-    assert!(cleared.paused && provider(&cleared).authorized && cleared.provider_trusted);
-    assert!(cleared.trusts.iter().all(|t| t.transfer_count == 0));
-    move_index(&f, "user-one", ACCOUNT)?;
-    let blocked = app.handle("resume", "")?;
-    assert!(blocked.paused && !blocked.trusted && blocked.transfers.len() == 1);
-    move_index(&f, "user-two", ACCOUNT)?;
-    let preview = app.handle("previewRule", "follow")?;
-    assert!(!preview.trusted && preview.provider_trusted);
-    assert!(app.handle("revokeProvider", &provider(&ok).key).is_err());
-    app.handle("cancel", "")?;
-    let revoked = app.handle("revokeProvider", &provider(&ok).key)?;
-    assert!(!revoked.provider_trusted && !revoked.trusted && revoked.paused);
-    assert_eq!(revoked.trusts.len(), 1);
-    assert_eq!(revoked.trusts[0].provider, "openai");
-    drop(app);
+    let s = app.handle("revokeProvider", &provider(&b).key)?;
+    assert!(s.paused && !s.trusted && !s.provider_trusted);
+    assert!(!s.trusts.iter().any(|t| t.id == a.current_trust));
+    approve_provider(&mut app)?;
+    assert!(!app.snapshot().trusted);
+    Ok(())
+}
+
+#[test]
+fn relay_without_primary_changes_only_provider_and_preserves_each_source() -> Result<()> {
+    let f = Fixture::new()?;
+    f.relay("tide.example")?;
+    let db = Connection::open(f.home.join("state_5.sqlite"))?;
+    db.execute_batch("UPDATE threads SET model_provider='openai', creator_user_id='different',creator_account_id=NULL;
+      CREATE TRIGGER guard BEFORE UPDATE OF creator_user_id,creator_account_id ON threads BEGIN SELECT RAISE(FAIL,'owner write'); END;")?;
     let mut app = f.service()?;
     approve_provider(&mut app)?;
-    assert!(app.handle("resume", "")?.paused);
-    assert_eq!(owner(&f)?.0, "user-two");
-    Ok(())
-}
-
-#[test]
-fn automatic_transfer_is_directional_owner_and_workspace_specific_even_after_restart() -> Result<()>
-{
-    let f = Fixture::new()?;
-    let mut app = relay(&f)?;
-    let first = app.snapshot();
-    let original = fs::read(&f.file)?;
-    move_index(&f, "user-two", ACCOUNT)?;
-    settle(&mut app);
-    let pending = app.snapshot();
-    assert!(pending.provider_trusted && provider(&pending).authorized && !pending.trusted);
-    assert_eq!(pending.transfers.len(), 1);
-    assert_eq!(owner(&f)?.0, "user-two");
-    app.handle("pause", "")?;
-    assert!(app.handle("resume", "")?.paused);
-    let p = app.handle("preview", "")?;
-    move_index(&f, "user-three", ACCOUNT)?;
-    assert_eq!(
-        app.handle("confirmTransfer", &p.token)
-            .unwrap_err()
-            .to_string(),
-        "preview_changed"
-    );
-    assert_eq!(owner(&f)?.0, "user-three");
-    assert_eq!(original, fs::read(&f.file)?);
-    move_index(&f, "user-two", ACCOUNT)?;
-    let p = app.handle("preview", "")?;
-    assert_eq!(p.transfers[0].to, first.active);
-    app.handle("confirmTransfer", &p.token)?;
+    for (i, extra) in [
+        json!({}),
+        json!({"creator_user_id":null,"account_scoped":false}),
+        json!({"creator_user_id":"one","creator_account_id":"two","account_scoped":true}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut header =
+            json!({"type":"session_meta","payload":{"model_provider":"openai","id":ID}});
+        header["payload"]
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        fs::write(&f.file, format!("{header}\n{{\"body\":1}}\n"))?;
+        db.execute("UPDATE threads SET model_provider='openai'", [])?;
+        if i == 0 {
+            let p = app.handle("preview", "")?;
+            assert!(p.primary.is_empty() && p.active.is_empty());
+            // A leftover login cannot change the verified relay or claim the current session.
+            login(&f.home, "user-two")?;
+            let applied = app.handle("confirm", &p.token)?;
+            assert!(applied.login.is_empty() && applied.active.is_empty());
+            fs::write(
+                f.home.join("auth.json"),
+                json!({"auth_mode":"apikey","OPENAI_API_KEY":KEY}).to_string(),
+            )?;
+        } else {
+            settle(&mut app);
+        }
+        header["payload"]["model_provider"] = json!("custom");
+        let actual = fs::read_to_string(&f.file)?;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(actual.lines().next().unwrap())?,
+            header
+        );
+        assert!(actual.ends_with("{\"body\":1}\n"));
+        assert_eq!(
+            db.query_row(
+                "SELECT model_provider,creator_user_id,creator_account_id FROM threads",
+                [],
+                |r| Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?
+                ))
+            )?,
+            ("custom".into(), "different".into(), None)
+        );
+        assert!(app.snapshot().trusted && app.snapshot().primary.is_empty());
+    }
     drop(app);
-    move_index(&f, "user-two", ACCOUNT)?;
     let mut app = f.service()?;
-    assert!(app.snapshot().trusted && app.snapshot().transfers.is_empty());
+    assert!(app.snapshot().trusted);
+    app.handle("pause", "")?;
+    assert!(!app.handle("resume", "")?.paused);
+    assert!(app.handle("sessions", "").is_ok());
+
+    f.official_login("user-two", "second@example.invalid", "Second")?;
+    app.tick();
+    let official = app.snapshot();
+    assert_eq!(official.provider, "openai");
+    assert_eq!(official.status, "setup");
+    assert!(!official.trusted && official.current_trust.is_empty());
+    f.relay("tide.example")?;
     settle(&mut app);
-    assert_eq!(owner(&f)?.0, "user-one");
-    move_index(&f, "user-two", "another-workspace")?;
-    let p = app.handle("refresh", "")?;
-    assert!(!p.trusted && !p.transfers.is_empty());
-    move_index(&f, "user-two", ACCOUNT)?;
-    let p = app.handle("previewRule", "follow")?;
-    assert!(!p.transfers.is_empty() && !p.trusted);
-    app.handle("cancel", "")?;
-    let b = switch_user(&f, &mut app)?;
-    assert_eq!(b.transfers.len(), 1);
-    assert_eq!(b.transfers[0].from, first.active);
+    assert!(app.snapshot().trusted && !app.snapshot().paused);
     Ok(())
 }
 
 #[test]
-fn both_index_and_header_are_checked_incomplete_sources_are_never_remembered() -> Result<()> {
+fn trusted_openai_target_syncs_new_sources_both_ways_without_direction_approval() -> Result<()> {
     let f = Fixture::new()?;
     let mut app = bound_service(&f)?;
-    move_index(&f, "user-two", ACCOUNT)?;
-    fs::write(
-        &f.file,
-        fs::read_to_string(&f.file)?.replace("user-one", "user-three"),
-    )?;
+    let a = app.snapshot();
+    f.official_login("user-two", "second@example.invalid", "Second")?;
+    let pending = app.handle("refresh", "")?;
+    assert!(!pending.trusted && !pending.active.is_empty());
+    settle(&mut app);
+    assert_eq!(owner(&f)?.0, "user-one");
     let p = app.handle("preview", "")?;
-    assert_eq!(p.transfers.len(), 2);
-    assert!(p.transfers.iter().all(|t| t.count == 1 && t.reusable));
-    assert!(!serde_json::to_string(&p)?.contains("user-three"));
-    let ok = app.handle("confirmTransfer", &p.token)?;
-    assert!(ok.trusted);
-    for _ in 0..2 {
-        move_index(&f, "user-two", "")?;
-        let p = app.handle("preview", "")?;
-        assert_eq!(p.transfers.len(), 1);
-        assert!(!p.transfers[0].reusable && p.transfers[0].from.is_empty());
-        app.handle("confirmTransfer", &p.token)?;
+    let b = app.handle("confirm", &p.token)?;
+    assert!(b.trusted && !b.paused);
+    assert_eq!(owner(&f)?.0, "user-two");
+    drop(app);
+    let mut app = f.service()?;
+    for (user, trust) in [
+        ("user-one", &a.current_trust),
+        ("user-two", &b.current_trust),
+    ] {
+        f.official_login(user, "account@example.invalid", "Test")?;
+        move_index(&f, "unseen", "new-workspace")?;
+        assert_eq!(&app.handle("refresh", "")?.current_trust, trust);
+        settle(&mut app);
+        assert_eq!(owner(&f)?, (user.to_owned(), ACCOUNT.to_owned()));
+        assert!(fs::read_to_string(&f.file)?.contains(user));
+    }
+    for action in ["approveOwnership", "confirmTransfer", "revokeTransfers"] {
+        assert!(app.handle(action, "invalid").is_err());
     }
     Ok(())
 }
@@ -282,18 +259,160 @@ fn credentials_and_stale_choices_cannot_inherit_approval() -> Result<()> {
     Ok(())
 }
 
+fn legacy_grant(f: &Fixture, user: &str, follow: bool) -> Result<serde_json::Value> {
+    use sha2::{Digest, Sha256};
+    let hash = |fields: &[&str]| {
+        let mut h = Sha256::new();
+        h.update(b"Suisei/v2");
+        for field in fields {
+            h.update([0]);
+            h.update(field.as_bytes());
+        }
+        URL_SAFE_NO_PAD.encode(h.finalize())
+    };
+    let canonical = |p: &Path| -> Result<String> {
+        let path = fs::canonicalize(p)?.to_string_lossy().into_owned();
+        Ok(if cfg!(windows) {
+            path.to_ascii_lowercase()
+        } else {
+            path
+        })
+    };
+    let home = canonical(&f.home)?;
+    let id = hash(&[
+        "trust",
+        &home,
+        &home,
+        &canonical(&f.cc)?,
+        "custom",
+        "main",
+        "https://tide.example/v1",
+        "user-one",
+        ACCOUNT,
+        user,
+        ACCOUNT,
+        if follow { "1" } else { "0" },
+    ]);
+    let label = |user: &str| {
+        format!(
+            "user-{} · ws-{}",
+            &hash(&["account-user", user])[..6],
+            &hash(&["account-workspace", ACCOUNT])[..6]
+        )
+    };
+    let title = format!(
+        "v2 · custom · #{} · tide.example:443 · {} → {} · {}",
+        &id[..8],
+        label("user-one"),
+        label(user),
+        if follow { "follow" } else { "fixed" }
+    );
+    Ok(json!({"id":id,"title":title}))
+}
+
 fn old_settings(f: &Fixture, bad: bool) -> Result<()> {
     let path = f.state.join("settings.json");
     let mut data: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+    data["version"] = json!(2);
     data.as_object_mut().unwrap().remove("api_providers");
-    for item in data["trusts"].as_array_mut().unwrap() {
-        let obj = item.as_object_mut().unwrap();
-        obj.remove("transfers");
-        if obj.remove("api").is_some() && bad {
-            obj.insert("id".to_owned(), json!("x".repeat(43)));
-        }
+    data["trusts"][1] = legacy_grant(f, "user-one", false)?;
+    if bad {
+        data["trusts"][1]["id"] = json!("x".repeat(43));
     }
     fs::write(path, serde_json::to_vec(&data)?)?;
+    Ok(())
+}
+
+#[test]
+fn v2_attached_grants_fold_by_provider_and_rule_without_writes_or_reordering() -> Result<()> {
+    let f = Fixture::new()?;
+    let old = relay(&f)?.handle("pause", "")?;
+    let original = fs::read(&f.file)?;
+    let path = f.state.join("settings.json");
+    let mut data: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+    data["version"] = json!(2);
+    data["last"] = json!({"user":"user-two", "account":ACCOUNT});
+    let key = data["trusts"][1]["api"].clone();
+    let mut official = data["trusts"][0].clone();
+    official["transfers"] = json!(["a".repeat(43)]);
+    let mut grants = vec![];
+    for (user, follow) in [("user-one", false), ("user-two", false), ("user-two", true)] {
+        let mut item = legacy_grant(&f, user, follow)?;
+        item["api"] = key.clone();
+        item["transfers"] = json!(["x".repeat(43)]);
+        grants.push(item);
+    }
+    grants.insert(1, official);
+    data["trusts"] = json!(grants);
+    fs::write(&path, serde_json::to_vec(&data)?)?;
+    let resumed = f.service()?.snapshot();
+    assert!(resumed.paused && resumed.trusted && resumed.trusts.len() == 3);
+    assert_ne!(resumed.message, "target_unconfirmed");
+    assert_eq!(resumed.trusts[0].id, old.current_trust);
+    assert_eq!(resumed.trusts[1].id, old.trusts[0].id);
+    assert_eq!(resumed.trusts[2].rule, "follow");
+    assert_eq!(fs::read(&f.file)?, original);
+    let saved = fs::read_to_string(&path)?;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&saved)?["version"],
+        3
+    );
+    assert!(!saved.contains("transfers") && !saved.contains("v2 · custom"));
+    assert_eq!(f.service()?.snapshot().trusts, resumed.trusts);
+    assert_eq!(fs::read_to_string(&path)?, saved);
+    Ok(())
+}
+
+#[test]
+fn revoking_a_migrated_target_blocks_late_duplicates_but_preserves_the_other_rule() -> Result<()> {
+    let f = Fixture::new()?;
+    let existing = relay(&f)?.handle("pause", "")?;
+    let path = f.state.join("settings.json");
+    let mut data: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+    data["version"] = json!(2);
+    let key = data["trusts"][1]["api"].clone();
+    let mut grants = vec![];
+    for (user, follow) in [("user-one", false), ("user-two", false), ("user-two", true)] {
+        let mut item = legacy_grant(&f, user, follow)?;
+        item["api"] = key.clone();
+        grants.push(item);
+    }
+    data["trusts"] = json!(grants);
+    fs::write(&path, serde_json::to_vec(&data)?)?;
+    let mut app = f.service()?;
+    assert!(app.snapshot().trusted);
+    let revoked = app.handle("revoke", &existing.current_trust)?;
+    assert!(!revoked.trusted && revoked.provider_trusted && revoked.paused);
+    write_managed(&f, managed_account("user-two", ACCOUNT, "Second"))?;
+    let restored = app.handle("refresh", "")?;
+    assert!(!restored.trusted && restored.trusts.len() == 1);
+    assert_eq!(restored.trusts[0].rule, "follow");
+    assert!(app.handle("previewRule", "follow")?.trusted);
+    Ok(())
+}
+
+#[test]
+fn attached_legacy_grant_cannot_change_rule_or_credentials_by_label() -> Result<()> {
+    for rotate in [false, true] {
+        let f = Fixture::new()?;
+        drop(relay(&f)?);
+        let path = f.state.join("settings.json");
+        let mut data: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+        data["version"] = json!(2);
+        let mut old = legacy_grant(&f, "user-one", false)?;
+        old["api"] = data["trusts"][1]["api"].clone();
+        if rotate {
+            rotate_key(&f)?;
+        } else {
+            old["title"] = json!(old["title"].as_str().unwrap().replace("fixed", "follow"));
+            data["follow_archived"] = json!(true);
+        }
+        data["trusts"][1] = old;
+        fs::write(&path, serde_json::to_vec(&data)?)?;
+        let snapshot = f.service()?.snapshot();
+        assert_eq!(snapshot.provider_trusted, !rotate);
+        assert!(!snapshot.trusted && !provider(&snapshot).authorized);
+    }
     Ok(())
 }
 
@@ -306,7 +425,7 @@ fn legacy_exact_match_imports_only_the_proven_grant_and_never_rebinds() -> Resul
     move_index(&f, "user-two", ACCOUNT)?;
     let mut app = f.service()?;
     let s = app.snapshot();
-    assert!(s.provider_trusted && provider(&s).authorized && !s.trusted && s.transfers.len() == 1);
+    assert!(s.provider_trusted && provider(&s).authorized && s.trusted);
     assert_eq!(s.current_trust, previous.current_trust);
     assert_eq!(s.trusts, previous.trusts);
     assert_eq!(old, fs::read(&f.file)?);
@@ -322,7 +441,7 @@ fn legacy_exact_match_imports_only_the_proven_grant_and_never_rebinds() -> Resul
 }
 
 #[test]
-fn legacy_labels_never_authorize_a_guess_or_a_new_owner() -> Result<()> {
+fn legacy_import_requires_complete_digest_and_ignores_later_login() -> Result<()> {
     for bad in [false, true] {
         let f = Fixture::new()?;
         let old = relay(&f)?.snapshot();
@@ -332,7 +451,9 @@ fn legacy_labels_never_authorize_a_guess_or_a_new_owner() -> Result<()> {
         f.relay("tide.example")?;
         let b = app.handle("refresh", "")?;
         assert_eq!(b.provider_trusted, !bad);
-        assert!(!b.trusted && !provider(&b).authorized && b.active != old.active);
+        assert_eq!(b.trusted, !bad);
+        assert_eq!(provider(&b).authorized, !bad);
+        assert!(b.active.is_empty() && old.active.is_empty());
         assert_eq!(owner(&f)?.0, "user-one");
         if bad {
             approve_provider(&mut app)?;
@@ -343,35 +464,28 @@ fn legacy_labels_never_authorize_a_guess_or_a_new_owner() -> Result<()> {
 }
 
 #[test]
-fn a_busy_session_is_not_approved_in_advance_and_is_rechecked_on_unlock() -> Result<()> {
+fn busy_session_syncs_to_trusted_target_on_unlock() -> Result<()> {
     let f = Fixture::new()?;
-    let mut app = relay(&f)?;
+    let mut app = bound_service(&f)?;
     move_index(&f, "user-two", ACCOUNT)?;
-    let original = fs::read(&f.file)?;
     let held = fs::File::create(f.home.join(format!("thread-writer-locks/{ID}.lock")))?;
     held.try_lock()?;
-    let p = app.handle("preview", "")?;
-    assert!(p.transfers.is_empty() && p.busy == 1);
-    app.handle("confirm", &p.token)?;
-    assert_eq!(owner(&f)?.0, "user-two");
-    drop(held);
     settle(&mut app);
     assert_eq!(owner(&f)?.0, "user-two");
-    assert_eq!(app.snapshot().transfers.len(), 1);
-    assert_eq!(original, fs::read(&f.file)?);
+    assert_eq!(app.snapshot().busy, 1);
+    drop(held);
+    settle(&mut app);
+    assert_eq!(owner(&f)?.0, "user-one");
     Ok(())
 }
 
 #[test]
-fn fixed_archives_and_following_archives_require_different_ownership_and_transfer_consent(
-) -> Result<()> {
+fn archive_rule_scopes_relay_trust_but_does_not_assign_owners() -> Result<()> {
     let f = Fixture::new()?;
     let mut app = relay(&f)?;
     let first = app.snapshot();
-    let second = switch_user(&f, &mut app)?;
     let db = Connection::open(f.home.join("state_5.sqlite"))?;
     db.execute("UPDATE threads SET archived=1", [])?;
-    // A half-completed archive must not produce any authorization.
     assert_eq!(
         app.handle("preview", "").unwrap_err().to_string(),
         "plan_failed"
@@ -380,30 +494,24 @@ fn fixed_archives_and_following_archives_require_different_ownership_and_transfe
         &f.file,
         f.home.join(format!("archived_sessions/rollout-{ID}.jsonl")),
     )?;
-    let p = app.handle("preview", "")?;
-    assert!(p.transfers.is_empty() && p.archives == 1);
-    let pinned = app.handle("confirm", &p.token)?;
-    assert!(pinned.trusted && !pinned.follow_archived);
-    assert_eq!(owner(&f)?.0, "user-one");
-    let p = app.handle("previewRule", "follow")?;
-    assert_eq!(p.transfers.len(), 1);
-    assert_eq!(p.transfers[0].from, first.active);
-    assert_eq!(p.transfers[0].to, second.active);
-    let assigned = app.handle("approveOwnership", &p.token)?;
-    assert!(assigned.provider_trusted && assigned.follow_archived && assigned.paused);
-    assert_eq!(owner(&f)?.0, "user-one");
-    let p = app.handle("preview", "")?;
-    app.handle("confirmTransfer", &p.token)?;
-    assert_eq!(owner(&f)?.0, "user-two");
-    let p = app.handle("previewRule", "fixed")?;
-    assert_eq!(p.current_trust, pinned.current_trust);
-    assert_eq!(p.transfers[0].from, second.active);
-    assert_eq!(p.transfers[0].to, first.active);
-    assert_eq!(
-        app.handle("confirm", &p.token).unwrap_err().to_string(),
-        "transfer_required"
-    );
-    assert_eq!(owner(&f)?.0, "user-two");
+    move_index(&f, "other", "workspace")?;
+    for (rule, expected) in [
+        ("fixed", "openai"),
+        ("follow", "custom"),
+        ("fixed", "openai"),
+    ] {
+        let p = app.handle("previewRule", rule)?;
+        assert_eq!(p.trusted, rule == "fixed");
+        let ok = app.handle("confirm", &p.token)?;
+        assert!(ok.trusted);
+        assert_eq!(ok.current_trust == first.current_trust, rule == "fixed");
+        assert_eq!(owner(&f)?, ("other".into(), "workspace".into()));
+        assert_eq!(
+            db.query_row("SELECT model_provider FROM threads", [], |r| r
+                .get::<_, String>(0))?,
+            expected
+        );
+    }
     Ok(())
 }
 

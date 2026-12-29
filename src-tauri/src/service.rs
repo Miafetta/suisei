@@ -11,7 +11,6 @@ use crate::environment::SeenProfile;
 use crate::{environment, planner, storage, Environment, Identity, Paths, Plan, Target};
 use anyhow::{anyhow, bail, ensure, Result};
 use chrono::Local;
-use permissions::Consent;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -33,8 +32,6 @@ const BACKUP_POLL: Duration = AUDIT_DELAY;
 #[serde(rename_all = "camelCase")]
 pub struct TrustItem {
     pub id: String,
-    #[serde(default)]
-    pub transfer_count: usize,
     pub title: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub provider: String,
@@ -62,6 +59,12 @@ pub struct ListItem {
     pub(super) api: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) transfers: BTreeSet<String>,
+}
+
+impl ListItem {
+    fn legacy_relay(&self) -> bool {
+        self.title.starts_with("v2 · custom · ")
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -270,7 +273,6 @@ pub struct Snapshot {
     pub source: String,
     pub follow_archived: bool,
     pub provider_trusted: bool,
-    pub transfers: Vec<permissions::TransferReview>,
     pub trusted: bool,
     pub current_trust: String,
     pub threads: u64,
@@ -297,7 +299,6 @@ struct Observed {
     api: Option<String>,
     env: Environment,
     target: Target,
-    source: String,
     trust: String,
 }
 impl std::fmt::Debug for Observed {
@@ -344,7 +345,6 @@ impl Preview {
 
 #[derive(Clone, Debug, Default)]
 struct Counts {
-    transfers: Vec<permissions::TransferReview>,
     threads: u64,
     archives: u64,
     files: u64,
@@ -514,13 +514,16 @@ pub(crate) fn display_path(path: &Path) -> String {
 
 fn trust_title(observed: &Observed) -> String {
     let host = endpoint_authority(&observed.env.endpoint_display);
+    let Some(accounts) = &observed.target.accounts else {
+        return host.chars().take(96).collect();
+    };
     format!(
         "v2 · {} · #{} · {} · {} → {} · {}",
         observed.env.provider,
         &observed.trust[..8],
         host.chars().take(96).collect::<String>(),
-        account_label(&observed.target.primary),
-        account_label(&observed.target.active),
+        account_label(&accounts.primary),
+        account_label(&accounts.active),
         if observed.target.follow_archived {
             "follow"
         } else {
@@ -569,11 +572,13 @@ fn trust_id_with_canonical(
     provider: &str,
     provider_id: &str,
     endpoint: &str,
-    target: &Target,
+    primary: &Identity,
+    active: &Identity,
+    follow_archived: bool,
 ) -> String {
     let endpoint = endpoint_key(endpoint);
     let domain: &[u8] = b"trust";
-    let follow: &[u8] = if target.follow_archived { b"1" } else { b"0" };
+    let follow: &[u8] = if follow_archived { b"1" } else { b"0" };
     state::sha(&[
         domain,
         paths.home.as_bytes(),
@@ -582,23 +587,12 @@ fn trust_id_with_canonical(
         provider.as_bytes(),
         provider_id.as_bytes(),
         endpoint.as_bytes(),
-        target.primary.user.as_bytes(),
-        target.primary.account.as_bytes(),
-        target.active.user.as_bytes(),
-        target.active.account.as_bytes(),
+        primary.user.as_bytes(),
+        primary.account.as_bytes(),
+        active.user.as_bytes(),
+        active.account.as_bytes(),
         follow,
     ])
-}
-
-fn trust_id(env: &Environment, target: &Target) -> Result<String> {
-    let paths = CanonicalPaths::from_paths(&env.paths)?;
-    Ok(trust_id_with_canonical(
-        &paths,
-        &env.provider,
-        &env.provider_id,
-        &env.endpoint,
-        target,
-    ))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -650,50 +644,50 @@ fn provider_db_stamp(cc_dir: &Path) -> Option<ProviderDbStamp> {
     })
 }
 
-fn derive_observed(
-    settings: &state::Settings,
-    env: Environment,
-    primary: &Identity,
-    follow: bool,
-) -> Result<Observed> {
-    ensure!(
-        matches!(env.provider.as_str(), "openai" | "custom"),
-        "provider_unconfirmed"
-    );
-    ensure!(
-        !primary.user.is_empty() && !primary.account.is_empty(),
-        "primary_required"
-    );
-    let (active, source) = if env.provider == "openai" {
-        let login = env
+fn derive_observed(env: Environment, primary: Option<&Identity>, follow: bool) -> Result<Observed> {
+    let api = permissions::active_provider(&env)?;
+    let (accounts, trust) = if let Some(key) = &api {
+        (None, permissions::relay_id(key, follow))
+    } else {
+        ensure!(env.provider == "openai", "provider_unconfirmed");
+        let primary = primary.ok_or_else(|| anyhow!("primary_required"))?;
+        let active = env
             .login
             .as_ref()
             .ok_or_else(|| anyhow!("login_unconfirmed"))?;
-        (login.clone(), "current")
-    } else if let Some(login) = env.login.as_ref() {
-        (login.clone(), "current")
-    } else if let Some(last) = settings.last.as_ref() {
-        (last.clone(), "last")
-    } else {
-        (primary.clone(), "primary")
+        ensure!(
+            !primary.user.is_empty() && !primary.account.is_empty(),
+            "primary_required"
+        );
+        ensure!(
+            !active.user.is_empty() && !active.account.is_empty(),
+            "identity_unconfirmed"
+        );
+        let trust = trust_id_with_canonical(
+            &CanonicalPaths::from_paths(&env.paths)?,
+            &env.provider,
+            &env.provider_id,
+            &env.endpoint,
+            primary,
+            active,
+            follow,
+        );
+        (
+            Some(crate::Accounts {
+                primary: primary.clone(),
+                active: active.clone(),
+            }),
+            trust,
+        )
     };
-    ensure!(
-        !active.user.is_empty() && !active.account.is_empty(),
-        "identity_unconfirmed"
-    );
-    let target = Target {
-        provider: env.provider.clone(),
-        primary: primary.clone(),
-        active,
-        follow_archived: follow,
-    };
-    let trust = trust_id(&env, &target)?;
     Ok(Observed {
-        api: permissions::active_provider(&env)?,
         env,
-        target,
-        source: source.into(),
+        api,
         trust,
+        target: Target {
+            accounts,
+            follow_archived: follow,
+        },
     })
 }
 
@@ -856,7 +850,7 @@ impl Service {
         // Old titles embedded unchecked hostnames. Keep trust IDs and account
         // references, but never forward or re-save that host or a free-form title.
         for item in &mut settings.trusts {
-            if !item.title.starts_with("v2 · ") {
+            if item.api.is_none() && !item.title.starts_with("v2 · ") {
                 item.title = match parse_legacy_trust_title(&item.title) {
                     Some((provider, _, primary, active, rule)) => {
                         format!("v2 · {provider} · #-------- ·  · {primary} → {active} · {rule}")
@@ -992,14 +986,7 @@ impl Service {
         }
         self.refresh_catalog(matches!(
             action,
-            "refresh"
-                | "confirm"
-                | "confirmTransfer"
-                | "approveOwnership"
-                | "revokeTransfers"
-                | "selectPrimary"
-                | "trustProvider"
-                | "revokeProvider"
+            "refresh" | "confirm" | "selectPrimary" | "trustProvider" | "revokeProvider"
         ));
         Ok(self.snapshot.clone())
     }
@@ -1069,15 +1056,9 @@ impl Service {
             "trustProvider" | "revokeProvider" => {
                 self.change_provider(value, action == "trustProvider")
             }
-            "revokeTransfers" => self.revoke_transfers(value),
-            "confirm" | "confirmTransfer" | "approveOwnership" => {
+            "confirm" => {
                 ensure!(!value.is_empty(), "token_required");
-                let consent = match action {
-                    "approveOwnership" => Consent::Ownership,
-                    "confirmTransfer" => Consent::Transfer,
-                    _ => Consent::Sync,
-                };
-                self.confirm_cmd(value, consent, progress)
+                self.confirm_cmd(value, progress)
             }
             "cancel" => {
                 ensure!(value.is_empty(), "invalid_request");
@@ -1162,23 +1143,14 @@ impl Service {
         if self.paths.is_none() {
             match self.detect_env() {
                 Ok(env) => {
-                    if let Some(primary) = self.settings.primary.clone() {
-                        if let Ok(observed) = derive_observed(
-                            &self.settings,
-                            env,
-                            &primary,
-                            self.settings.follow_archived,
-                        ) {
-                            self.observed = Some(observed);
-                        }
-                    }
+                    self.observed = self.observe(env).ok();
                 }
                 Err(error) => {
                     let code = safe_error(&error);
                     let _ = self.poll_backup();
-                    if self.settings.primary.is_some() && !self.settings.paused && self.writable() {
+                    if !self.settings.paused && self.writable() {
                         self.retry_error(&code);
-                    } else if self.settings.primary.is_some() {
+                    } else if self.settings.primary.is_some() || !self.settings.trusts.is_empty() {
                         self.error = Some(code);
                         self.sync_snapshot();
                     } else {
@@ -1199,7 +1171,7 @@ impl Service {
             }
         }
         if !self.recovery_pending() && self.preview.is_none() {
-            if self.settings.paused || !self.writable() || self.settings.primary.is_none() {
+            if self.settings.paused || !self.writable() {
                 // A preview/cancel can replace the observation between identical
                 // input snapshots. Re-read the current route, caching only the provider list.
                 let prior = (self.observed.take(), std::mem::take(&mut self.stats));
@@ -1262,15 +1234,17 @@ impl Service {
         }
         self.sync_snapshot();
     }
+    fn observe(&self, env: Environment) -> Result<Observed> {
+        derive_observed(
+            env,
+            self.settings.primary.as_ref(),
+            self.settings.follow_archived,
+        )
+    }
+
     fn probe_mark(&mut self) -> Result<String> {
         let env = self.detect_env()?;
-        let primary = self
-            .settings
-            .primary
-            .clone()
-            .ok_or_else(|| anyhow!("primary_required"))?;
-        let observed =
-            derive_observed(&self.settings, env, &primary, self.settings.follow_archived)?;
+        let observed = self.observe(env)?;
         let mark = self.input_mark(&observed);
         self.observed = Some(observed);
         Ok(mark)
@@ -1278,6 +1252,9 @@ impl Service {
 
     fn retry_error(&mut self, code: &str) {
         if code == "primary_required" && self.settings.primary.is_none() {
+            self.clear_view();
+            self.stats = Counts::default();
+            self.last_mark = None;
             self.error = None;
             self.message = code.to_owned();
             self.sync_snapshot();
@@ -1436,21 +1413,17 @@ impl Service {
             let Some(primary) = primary else {
                 continue;
             };
-            let target = Target {
-                primary: primary.clone(),
-                active: profile.identity.clone(),
-                follow_archived: rule == "follow",
-                provider: kind,
-            };
             if !self.inventory.records.iter().any(|p| {
-                p.provider == target.provider
+                p.provider == kind
                     && (p.provider == "custom" || p.managed_account_id.as_ref() == Some(id))
                     && trust_id_with_canonical(
                         &paths,
                         &p.provider,
                         &p.provider_id,
                         &p.endpoint,
-                        &target,
+                        primary,
+                        &profile.identity,
+                        rule == "follow",
                     ) == trust.id
             }) {
                 continue;
@@ -1493,19 +1466,15 @@ impl Service {
             .into_iter()
             .flatten()
             .any(|active| {
-                let target = Target {
-                    provider: provider.provider.clone(),
-                    primary: primary.clone(),
-                    active: active.clone(),
-                    follow_archived: self.settings.follow_archived,
-                };
                 ids.contains(
                     trust_id_with_canonical(
                         paths,
                         &provider.provider,
                         &provider.provider_id,
                         &provider.endpoint,
-                        &target,
+                        primary,
+                        active,
+                        self.settings.follow_archived,
                     )
                     .as_str(),
                 )
@@ -1552,8 +1521,7 @@ impl Service {
                 }
                 next.directory_scope = Some(scope);
             }
-            // A verified login seen while paused must be the same fallback
-            // used by preview, resume and the final pre-write check.
+            // Old grants may require the last verified login for migration.
             if let Some(login) = &env.login {
                 next.last = Some(login.clone());
             }
@@ -1583,7 +1551,12 @@ impl Service {
             if new_paths {
                 if reset {
                     self.clear_directory_view();
-                    self.message = "primary_required".into();
+                    self.message = if env.provider == "custom" {
+                        "target_unconfirmed"
+                    } else {
+                        "primary_required"
+                    }
+                    .into();
                 }
                 self.paths = Some(env.paths.clone());
                 self.poll_backup()?;
@@ -1607,169 +1580,78 @@ impl Service {
         .map_err(|e| anyhow!(safe_error(&e)))
     }
 
-    fn build_trust_items(
-        &self,
-        observed: Option<&Observed>,
-        env: Option<&Environment>,
-    ) -> Vec<TrustItem> {
+    fn build_trust_items(&self, observed: Option<&Observed>) -> Vec<TrustItem> {
         if self.settings.trusts.is_empty() {
             return Vec::new();
         }
-        let mut candidate_identities: Vec<Identity> = Vec::new();
-        for id in [
-            self.settings.primary.as_ref(),
-            self.settings.last.as_ref(),
-            env.and_then(|e| e.login.as_ref()),
-        ]
-        .into_iter()
-        .flatten()
-        .chain(self.settings.display_profiles.iter().map(|p| &p.identity))
-        {
-            if !candidate_identities.iter().any(|existing| existing == id) {
-                candidate_identities.push(id.clone());
-            }
-        }
-        let paths = observed.map(|o| &o.env.paths).or(self.paths.as_ref());
-        let primary = self.settings.primary.as_ref();
-        let needs_lookup = self
-            .settings
-            .trusts
+        let scope = self.settings.directory_scope.as_deref().unwrap_or_default();
+        let providers: HashMap<_, _> = self
+            .inventory
+            .records
             .iter()
-            .any(|item| !observed.is_some_and(|o| o.trust == item.id && o.api == item.api));
-
-        let mut lookup: HashMap<String, (&environment::ProviderRecord, usize, bool)> =
-            HashMap::new();
-        let primary_label = primary.map(account_label).unwrap_or_default();
-        let active_labels: Vec<String> = candidate_identities.iter().map(account_label).collect();
-        if needs_lookup && !self.inventory.records.is_empty() {
-            if let (Some(paths), Some(primary)) = (paths, primary) {
-                if let Ok(canonical) = CanonicalPaths::from_paths(paths) {
-                    let scope = canonical.scope();
-                    let wanted: HashMap<_, _> = self
-                        .settings
-                        .trusts
-                        .iter()
-                        .map(|item| (item.id.as_str(), item.api.as_deref()))
-                        .collect();
-                    for rec in &self.inventory.records {
-                        let key = permissions::row_key(&scope, rec);
-                        if rec.provider == "custom" && key.is_none() {
-                            continue;
-                        }
-                        for (idx, active) in candidate_identities.iter().enumerate() {
-                            for follow in [false, true] {
-                                let candidate_target = Target {
-                                    provider: rec.provider.clone(),
-                                    primary: primary.clone(),
-                                    active: active.clone(),
-                                    follow_archived: follow,
-                                };
-                                let tid = trust_id_with_canonical(
-                                    &canonical,
-                                    &rec.provider,
-                                    &rec.provider_id,
-                                    &rec.endpoint,
-                                    &candidate_target,
-                                );
-                                if wanted.get(tid.as_str()) == Some(&key.as_deref()) {
-                                    lookup.entry(tid).or_insert((rec, idx, follow));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
+            .filter_map(|r| permissions::row_key(scope, r).map(|k| (k, r)))
+            .collect();
         self.settings
             .trusts
             .iter()
             .map(|item| {
-                let is_current = observed.is_some_and(|o| o.trust == item.id && o.api == item.api);
-                if let Some(o) = observed.filter(|o| o.trust == item.id && o.api == item.api) {
-                    let provider_name = if o.env.provider == "openai" {
-                        "OpenAI".to_owned()
-                    } else {
-                        o.env.provider_name.clone().unwrap_or_default()
-                    };
-                    let endpoint = if o.env.provider == "openai" {
-                        String::new()
-                    } else {
-                        o.env.endpoint_display.clone()
-                    };
-                    return TrustItem {
-                        transfer_count: item.transfers.len(),
-                        id: item.id.clone(),
-                        title: String::new(),
-                        provider: o.env.provider.clone(),
-                        provider_name,
-                        endpoint,
-                        host: String::new(),
-                        primary: account_label(&o.target.primary),
-                        active: account_label(&o.target.active),
-                        rule: if o.target.follow_archived {
+                let current = observed.filter(|o| o.trust == item.id && o.api == item.api);
+                let mut view = TrustItem {
+                    id: item.id.clone(),
+                    current: current.is_some(),
+                    ..Default::default()
+                };
+                if let Some(key) = &item.api {
+                    view.provider = "custom".into();
+                    if let Some(o) = current {
+                        view.provider_name = o.env.provider_name.clone().unwrap_or_default();
+                        view.endpoint = o.env.endpoint_display.clone();
+                    } else if let Some(row) = providers.get(key) {
+                        view.provider_name = row.provider_name.clone().unwrap_or_default();
+                        view.endpoint = row.endpoint_display.clone();
+                    } else if item
+                        .title
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || ".-:[]_".contains(c))
+                    {
+                        view.host = item
+                            .title
+                            .trim_end_matches(":443")
+                            .trim_end_matches(":80")
+                            .to_owned();
+                    }
+                    for follow in [false, true] {
+                        if item.id == permissions::relay_id(key, follow) {
+                            view.rule = if follow { "follow" } else { "fixed" }.into();
+                        }
+                    }
+                } else if let Some(o) = current {
+                    if let Some(accounts) = &o.target.accounts {
+                        view.provider = "openai".into();
+                        view.provider_name = "OpenAI".into();
+                        view.primary = account_label(&accounts.primary);
+                        view.active = account_label(&accounts.active);
+                        view.rule = if o.target.follow_archived {
                             "follow"
                         } else {
                             "fixed"
                         }
-                        .to_owned(),
-                        current: true,
-                    };
-                }
-                if let Some(&(rec, active_idx, follow)) = lookup.get(&item.id) {
-                    let provider_name = if rec.provider == "openai" {
-                        "OpenAI".to_owned()
-                    } else {
-                        rec.provider_name.clone().unwrap_or_default()
-                    };
-                    let endpoint = if rec.provider == "openai" {
-                        String::new()
-                    } else {
-                        rec.endpoint_display.clone()
-                    };
-                    return TrustItem {
-                        transfer_count: item.transfers.len(),
-                        id: item.id.clone(),
-                        title: String::new(),
-                        provider: rec.provider.clone(),
-                        provider_name,
-                        endpoint,
-                        host: String::new(),
-                        primary: primary_label.clone(),
-                        active: active_labels[active_idx].clone(),
-                        rule: if follow { "follow" } else { "fixed" }.to_owned(),
-                        current: false,
-                    };
-                }
-                if let Some((provider, host, primary_lbl, active_lbl, rule)) =
+                        .into();
+                    }
+                } else if let Some((provider, host, primary, active, rule)) =
                     parse_legacy_trust_title(&item.title)
                 {
-                    let provider_name = if provider == "openai" {
-                        "OpenAI".to_owned()
+                    if provider == "openai" {
+                        view.provider_name = "OpenAI".into();
+                        view.primary = primary;
+                        view.active = active;
                     } else {
-                        String::new()
-                    };
-                    TrustItem {
-                        transfer_count: item.transfers.len(),
-                        id: item.id.clone(),
-                        title: String::new(),
-                        provider,
-                        provider_name,
-                        endpoint: String::new(),
-                        host,
-                        primary: primary_lbl,
-                        active: active_lbl,
-                        rule,
-                        current: is_current,
+                        view.host = host;
                     }
-                } else {
-                    TrustItem {
-                        transfer_count: item.transfers.len(),
-                        id: item.id.clone(),
-                        current: is_current,
-                        ..TrustItem::default()
-                    }
+                    view.provider = provider;
+                    view.rule = rule;
                 }
+                view
             })
             .collect()
     }
@@ -1823,13 +1705,13 @@ impl Service {
             "error"
         } else if self.preview.is_some() {
             "confirm"
-        } else if self.settings.primary.is_none() || observed.is_none() {
+        } else if observed.is_none() {
             "setup"
         } else if !self.writable() {
             "readonly"
         } else if self.settings.paused {
             "paused"
-        } else if !self.stats.transfers.is_empty() || !observed.is_some_and(|o| self.trusted(o)) {
+        } else if !observed.is_some_and(|o| self.trusted(o)) {
             "waiting"
         } else if self.stats.threads > 0
             || self.stats.archives > 0
@@ -1854,7 +1736,7 @@ impl Service {
         let primary_identity = self
             .preview
             .as_ref()
-            .and_then(|p| p.target.as_ref().map(|t| &t.primary))
+            .and_then(|p| p.target.as_ref()?.accounts.as_ref().map(|a| &a.primary))
             .or(self.settings.primary.as_ref());
         let primary = primary_identity.map(account_label).unwrap_or_default();
         let login_identity = if env.is_some_and(|e| e.provider == "openai") {
@@ -1864,10 +1746,10 @@ impl Service {
         };
         let login = login_identity.map(account_label).unwrap_or_default();
         let active_identity = observed
-            .map(|o| &o.target.active)
-            .or_else(|| env.and_then(|e| e.login.as_ref()));
+            .and_then(|o| o.target.accounts.as_ref().map(|a| &a.active))
+            .or(login_identity);
         let active = active_identity.map(account_label).unwrap_or_default();
-        let trusts = self.build_trust_items(observed, env);
+        let trusts = self.build_trust_items(observed);
         let mut referenced_ids: BTreeSet<&str> = BTreeSet::new();
         for id in [primary.as_str(), login.as_str(), active.as_str()] {
             if !id.is_empty() {
@@ -1881,10 +1763,6 @@ impl Service {
             if !item.active.is_empty() {
                 referenced_ids.insert(item.active.as_str());
             }
-        }
-        for pair in &self.stats.transfers {
-            referenced_ids.insert(&pair.from);
-            referenced_ids.insert(&pair.to);
         }
         let profile_paths = env.map(|e| &e.paths).or(self.paths.as_ref());
         let profiles = self.seen_profiles.snapshot_profiles_for(
@@ -1906,17 +1784,12 @@ impl Service {
             .filter(|e| e.provider == "custom")
             .map(|e| e.endpoint_display.clone())
             .unwrap_or_default();
-        let source = observed.map(|o| o.source.clone()).unwrap_or_else(|| {
-            if env.is_none() {
-                String::new()
-            } else if env.is_some_and(|e| e.login.is_some()) {
-                "current".into()
-            } else if primary_identity.is_some() && self.settings.last.is_none() {
-                "primary".into()
-            } else {
-                String::new()
-            }
-        });
+        let source = if login_identity.is_some() {
+            "current"
+        } else {
+            ""
+        }
+        .into();
         let follow = if let Some(preview) = &self.preview {
             preview
                 .target
@@ -1974,11 +1847,10 @@ impl Service {
             endpoint,
             source,
             follow_archived: follow,
-            trusted: current_trust.is_some() && self.stats.transfers.is_empty(),
+            trusted: current_trust.is_some(),
             provider_trusted: env
                 .and_then(|e| permissions::active_provider(e).ok().flatten())
                 .is_some_and(|k| self.settings.provider_allowed(&k)),
-            transfers: self.stats.transfers.clone(),
             current_trust: current_trust.map(|o| o.trust.clone()).unwrap_or_default(),
             threads: self.stats.threads,
             archives: self.stats.archives,
@@ -2018,12 +1890,7 @@ impl Service {
         self.clear_scan();
         self.stable_mark = None;
         self.stable_since = None;
-        self.observed = match (self.last_env.clone(), self.settings.primary.clone()) {
-            (Some(env), Some(primary)) => {
-                derive_observed(&self.settings, env, &primary, self.settings.follow_archived).ok()
-            }
-            _ => None,
-        };
+        self.observed = self.last_env.clone().and_then(|env| self.observe(env).ok());
     }
 
     fn invalidate_destination(&mut self) {
@@ -2062,32 +1929,22 @@ impl Service {
                 {
                     self.error = None;
                 }
-                if self.settings.primary.is_none() && self.message.starts_with("error.") {
+                let next = self.observe(env).ok();
+                if next.is_none() {
                     self.message = "primary_required".into();
+                } else if self.message.starts_with("error.") || self.message == "primary_required" {
+                    self.message.clear();
                 }
-                if let Some(primary) = self.settings.primary.clone() {
-                    let next = derive_observed(
-                        &self.settings,
-                        env,
-                        &primary,
-                        self.settings.follow_archived,
-                    )
-                    .ok();
-                    let keep_stats = match (prior, &next) {
-                        (Some((Some(old), old_stats)), Some(cur))
-                            if same_verified_env(&old.env, &cur.env)
-                                && old.target == cur.target =>
-                        {
-                            Some(old_stats)
-                        }
-                        _ => None,
-                    };
-                    self.observed = next;
-                    self.stats = keep_stats.unwrap_or_default();
-                } else {
-                    self.observed = None;
-                    self.stats = Counts::default();
-                }
+                let keep_stats = match (prior, &next) {
+                    (Some((Some(old), old_stats)), Some(cur))
+                        if same_verified_env(&old.env, &cur.env) && old.target == cur.target =>
+                    {
+                        Some(old_stats)
+                    }
+                    _ => None,
+                };
+                self.observed = next;
+                self.stats = keep_stats.unwrap_or_default();
             }
             Err(error) => {
                 self.invalidate_destination();
@@ -2114,20 +1971,17 @@ impl Service {
             self.sync_snapshot();
             return Ok(());
         }
-        let Some(primary) = self.settings.primary.clone() else {
+        if env.provider == "openai" && self.settings.primary.is_none() {
             self.observed = None;
             self.message = "primary_required".into();
             self.sync_snapshot();
             return Ok(());
-        };
-        let observed =
-            derive_observed(&self.settings, env, &primary, self.settings.follow_archived)?;
+        }
+        let observed = self.observe(env)?;
         self.observed = Some(observed.clone());
         let plan = build_plan(&observed.env.paths, &observed.target, None)?;
-        self.stats = self.sync_counts(&plan, &observed);
-        self.message = if !self.stats.transfers.is_empty() {
-            "transfer_required"
-        } else if self.trusted(&observed) {
+        self.stats = Counts::for_sync(&plan, &observed.env.paths);
+        self.message = if self.trusted(&observed) {
             "refreshed"
         } else {
             "target_unconfirmed"
@@ -2156,13 +2010,7 @@ impl Service {
         ensure!(!self.recovery_pending(), "recovery_needed");
         ensure!(self.writable(), "readonly");
         let env = self.detect_env()?;
-        let primary = self
-            .settings
-            .primary
-            .clone()
-            .ok_or_else(|| anyhow!("primary_required"))?;
-        let observed =
-            derive_observed(&self.settings, env, &primary, self.settings.follow_archived)?;
+        let observed = self.observe(env)?;
         self.observed = Some(observed.clone());
         if !self.trusted(&observed) {
             self.message = "target_unconfirmed".into();
@@ -2170,12 +2018,7 @@ impl Service {
             return Ok(());
         }
         let plan = build_plan(&observed.env.paths, &observed.target, None)?;
-        self.stats = self.sync_counts(&plan, &observed);
-        if !self.stats.transfers.is_empty() {
-            self.message = "transfer_required".into();
-            self.sync_snapshot();
-            return Ok(());
-        }
+        self.stats = Counts::for_sync(&plan, &observed.env.paths);
         let mut next = self.settings.clone();
         next.paused = false;
         state::save(&self.app_dir, &next)?;
@@ -2207,18 +2050,17 @@ impl Service {
         ensure!(!self.recovery_pending(), "recovery_needed");
         let primary = if matches!(&kind, Kind::Bind) {
             ensure!(env.provider == "openai", "provider_unconfirmed");
-            env.login
-                .clone()
-                .ok_or_else(|| anyhow!("login_unconfirmed"))?
+            Some(
+                env.login
+                    .clone()
+                    .ok_or_else(|| anyhow!("login_unconfirmed"))?,
+            )
         } else {
-            self.settings
-                .primary
-                .clone()
-                .ok_or_else(|| anyhow!("primary_required"))?
+            self.settings.primary.clone()
         };
-        let observed = derive_observed(&self.settings, env, &primary, follow)?;
+        let observed = derive_observed(env, primary.as_ref(), follow)?;
         let plan = build_plan_with_progress(&observed.env.paths, &observed.target, None, progress)?;
-        let stats = self.sync_counts(&plan, &observed);
+        let stats = Counts::for_sync(&plan, &observed.env.paths);
         let token = Uuid::new_v4().to_string();
         if self.preview.is_none() {
             self.preview_prior = Some((self.observed.clone(), self.stats.clone()));
@@ -2287,9 +2129,8 @@ impl Service {
         let env = self.detect_env_ro()?;
         ensure!(same_verified_env(&env, &expected.env), "target_changed");
         let derived = derive_observed(
-            &self.settings,
             env,
-            &proposed.primary,
+            proposed.accounts.as_ref().map(|a| &a.primary),
             proposed.follow_archived,
         )
         .map_err(|_| anyhow!("target_changed"))?;
@@ -2304,18 +2145,7 @@ impl Service {
         }
         let env = self.detect_env_ro()?;
         ensure!(same_verified_env(&env, &expected.env), "target_changed");
-        let primary = self
-            .settings
-            .primary
-            .as_ref()
-            .ok_or_else(|| anyhow!("target_changed"))?;
-        let derived = derive_observed(
-            &self.settings,
-            env,
-            primary,
-            expected.target.follow_archived,
-        )
-        .map_err(|_| anyhow!("target_changed"))?;
+        let derived = self.observe(env).map_err(|_| anyhow!("target_changed"))?;
         ensure!(
             derived.target == expected.target && self.trusted(&derived),
             "target_changed"
@@ -2323,25 +2153,15 @@ impl Service {
         Ok(())
     }
 
-    fn confirm_cmd(
-        &mut self,
-        token: &str,
-        consent: Consent,
-        progress: &dyn Fn(usize, usize),
-    ) -> Result<()> {
+    fn confirm_cmd(&mut self, token: &str, progress: &dyn Fn(usize, usize)) -> Result<()> {
         let preview = self.take_preview(token, |kind| {
             matches!(kind, Kind::Sync | Kind::Bind | Kind::Rule(_))
         })?;
-        self.confirm_apply(preview, consent, progress)
+        self.confirm_apply(preview, progress)
     }
 
-    fn confirm_apply(
-        &mut self,
-        preview: Preview,
-        consent: Consent,
-        progress: &dyn Fn(usize, usize),
-    ) -> Result<()> {
-        match self.confirm_apply_inner(preview, consent, progress) {
+    fn confirm_apply(&mut self, preview: Preview, progress: &dyn Fn(usize, usize)) -> Result<()> {
+        match self.confirm_apply_inner(preview, progress) {
             Ok(()) => Ok(()),
             Err(error) => {
                 let code = safe_error(&error);
@@ -2358,7 +2178,6 @@ impl Service {
     fn confirm_apply_inner(
         &mut self,
         preview: Preview,
-        consent: Consent,
         progress: &dyn Fn(usize, usize),
     ) -> Result<()> {
         ensure!(self.writable(), "readonly");
@@ -2378,31 +2197,24 @@ impl Service {
             .ok_or_else(|| anyhow!("preview_changed"))?
             .clone();
         let expected_total = expected_plan.write_total();
-        if expected_total > 0 && consent != Consent::Ownership {
+        if expected_total > 0 {
             progress(0, expected_total);
         }
         let env = self.detect_env()?;
         ensure!(same_verified_env(&env, &expected.env), "target_changed");
         let observed = derive_observed(
-            &self.settings,
             env.clone(),
-            &proposed.primary,
+            proposed.accounts.as_ref().map(|a| &a.primary),
             proposed.follow_archived,
         )?;
         ensure!(observed.target == proposed, "target_changed");
         let plan = build_plan(&observed.env.paths, &proposed, None)?;
         ensure!(plan == expected_plan, "preview_changed");
-        let mut next = self.approved_settings(&plan, &observed, consent)?;
-        let total = if consent == Consent::Ownership {
-            0
-        } else {
-            plan.write_total()
-        };
+        let mut next = self.approved_settings(&observed)?;
+        let total = plan.write_total();
         self.poll_backup()?;
         ensure!(!self.recovery_pending(), "recovery_needed");
-        if consent == Consent::Ownership {
-            self.verify_proposed(&expected, &proposed)?;
-        } else if !plan.files.is_empty() || !plan.rows.is_empty() {
+        if !plan.files.is_empty() || !plan.rows.is_empty() {
             self.working(&plan);
             let applied = {
                 let paths = observed.env.paths.clone();
@@ -2428,7 +2240,7 @@ impl Service {
         }
         if let Some(profile) = SeenProfile::from_env(&env, &next.display_profiles).or_else(|| {
             self.seen_profiles
-                .find(&env.paths, &proposed.active)
+                .find(&env.paths, &proposed.accounts.as_ref()?.active)
                 .cloned()
         }) {
             next.remember(profile);
@@ -2444,12 +2256,6 @@ impl Service {
         self.observed = Some(observed.clone());
         self.error = None;
         self.clear_view();
-        if consent == Consent::Ownership {
-            self.last_mark = None;
-            self.message = "ownership_saved".into();
-            self.sync_snapshot();
-            return Ok(());
-        }
         let result = self.after_apply(&observed.env.paths, &proposed, !plan.deferred.is_empty());
         if result.is_ok() && total > 0 && !self.recovery_pending() {
             progress(total, total);
@@ -2487,13 +2293,7 @@ impl Service {
         ensure!(self.writable(), "readonly");
         let env = self.detect_env()?;
         ensure!(same_verified_env(&env, &expected.env), "target_changed");
-        let primary = self
-            .settings
-            .primary
-            .clone()
-            .ok_or_else(|| anyhow!("primary_required"))?;
-        let observed =
-            derive_observed(&self.settings, env, &primary, self.settings.follow_archived)?;
+        let observed = self.observe(env)?;
         ensure!(
             observed.target == expected.target && self.trusted(&observed),
             "target_changed"
@@ -2773,13 +2573,7 @@ impl Service {
             "invalid_request"
         );
         let env = self.detect_env()?;
-        let primary = self
-            .settings
-            .primary
-            .clone()
-            .ok_or_else(|| anyhow!("primary_required"))?;
-        let observed =
-            derive_observed(&self.settings, env, &primary, self.settings.follow_archived)?;
+        let observed = self.observe(env)?;
         ensure!(
             self.scan_binding.as_ref().is_some_and(|(target, trust)| {
                 target == &observed.target && trust == &observed.trust
@@ -2818,9 +2612,22 @@ impl Service {
 
     fn revoke_cmd(&mut self, id: &str) -> Result<()> {
         let mut next = self.settings.clone();
-        let before = next.trusts.len();
-        next.trusts.retain(|item| item.id != id);
-        ensure!(next.trusts.len() != before, "trust_not_found");
+        let index = next
+            .trusts
+            .iter()
+            .position(|t| t.id == id)
+            .ok_or_else(|| anyhow!("trust_not_found"))?;
+        if let Some(key) = next.trusts.remove(index).api {
+            // Do not revive this rule from a second legacy owner when its profile reappears.
+            next.trusts.retain(|t| {
+                t.api.as_ref() != Some(&key)
+                    || !t.legacy_relay()
+                    || parse_legacy_trust_title(&t.title).is_none_or(|(_, _, _, _, rule)| {
+                        permissions::relay_id(&key, rule == "follow") != id
+                    })
+            });
+            next.api_providers.insert(key, state::ApiDecision::Approved);
+        }
         next.prune_profiles();
         if self.observed.as_ref().is_some_and(|o| o.trust == id) {
             next.paused = true;
@@ -2914,7 +2721,7 @@ impl Service {
     fn proposed_paths(&self, next: &state::Settings) -> Result<Option<Paths>> {
         let detected =
             environment::detect(&self.user_home, next.home.as_deref(), next.cc.as_deref());
-        if self.settings.primary.is_some() {
+        if self.settings.primary.is_some() || !self.settings.trusts.is_empty() {
             let env = detected.as_ref().map_err(|e| anyhow!(safe_error(e)))?;
             open_ro(&env.paths)?;
         }
@@ -2996,13 +2803,7 @@ impl Service {
         let paths = env.paths.clone();
         self.poll_backup()?;
         ensure!(!self.recovery_pending(), "recovery_needed");
-        let primary = self
-            .settings
-            .primary
-            .clone()
-            .ok_or_else(|| anyhow!("primary_required"))?;
-        let observed =
-            derive_observed(&self.settings, env, &primary, self.settings.follow_archived)?;
+        let observed = self.observe(env)?;
         let binding = (observed.target.clone(), observed.trust.clone());
         let trusted = self.trusted(&observed);
         self.observed = Some(observed);
@@ -3099,7 +2900,7 @@ impl Service {
         }
         hash.update(observed.trust.as_bytes());
         hash.update([u8::from(self.settings.follow_archived)]);
-        if let Some(primary) = &self.settings.primary {
+        if let Some(crate::Accounts { primary, .. }) = &observed.target.accounts {
             hash.update(primary.user.as_bytes());
             hash.update([0]);
             hash.update(primary.account.as_bytes());
@@ -3138,13 +2939,7 @@ impl Service {
 
     fn background(&mut self, wanted: &str, progress: &dyn Fn(usize, usize)) -> Result<()> {
         let env = self.detect_env()?;
-        let primary = self
-            .settings
-            .primary
-            .clone()
-            .ok_or_else(|| anyhow!("primary_required"))?;
-        let observed =
-            derive_observed(&self.settings, env, &primary, self.settings.follow_archived)?;
+        let observed = self.observe(env)?;
         self.observed = Some(observed.clone());
         let mark = self.input_mark(&observed);
         if mark != wanted {
@@ -3162,14 +2957,9 @@ impl Service {
         self.audit_due = Some(now + AUDIT_DELAY);
         let plan = build_plan(&observed.env.paths, &observed.target, None)?;
         let total = plan.write_total();
-        self.stats = self.sync_counts(&plan, &observed);
-        if !self.trusted(&observed) || !self.stats.transfers.is_empty() {
-            self.message = if self.stats.transfers.is_empty() {
-                "target_unconfirmed"
-            } else {
-                "transfer_required"
-            }
-            .into();
+        self.stats = Counts::for_sync(&plan, &observed.env.paths);
+        if !self.trusted(&observed) {
+            self.message = "target_unconfirmed".into();
             self.sync_snapshot();
             return Ok(());
         }
@@ -3276,7 +3066,7 @@ impl Service {
         if deferred {
             let rest = build_plan(paths, target, None)?;
             if let Some(o) = self.observed.as_ref() {
-                self.stats = self.sync_counts(&rest, o);
+                self.stats = Counts::for_sync(&rest, &o.env.paths);
             }
         }
         if self.stats.busy > 0 {
@@ -3437,7 +3227,7 @@ mod tests {
     }
 
     #[test]
-    fn trust_scope_includes_paths_identity_rule_and_endpoint() {
+    fn relay_scope_includes_paths_rule_and_endpoint_but_not_identity() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("a");
         let cc = root.path().join("cc");
@@ -3462,13 +3252,9 @@ mod tests {
                 email: Some("private@example.invalid".into()),
                 name: Some("Private Person".into()),
             };
-            let target = Target {
-                provider: "custom".into(),
-                primary: identity("user-main", "acct-main"),
-                active: identity(user, "acct-x"),
-                follow_archived: follow,
-            };
-            trust_id(&env, &target).unwrap()
+            derive_observed(env, Some(&identity(user, "acct-x")), follow)
+                .unwrap()
+                .trust
         };
         let id = make("https://relay.invalid/v1", "user-x", false);
         assert!(!id.contains("user") && !id.contains("relay") && id.len() <= 128);
@@ -3478,7 +3264,7 @@ mod tests {
             id,
             make("https://relay.invalid/v1?api_key=secret", "user-x", false)
         );
-        assert_ne!(id, make("https://relay.invalid/v1", "user-y", false));
+        assert_eq!(id, make("https://relay.invalid/v1", "user-y", false));
         assert_ne!(id, make("https://relay.invalid/v1", "user-x", true));
         let other = root.path().join("other");
         fs::create_dir_all(&other).unwrap();
@@ -3499,13 +3285,7 @@ mod tests {
             email: Some("private@example.invalid".into()),
             name: Some("Private Person".into()),
         };
-        let target = Target {
-            provider: "custom".into(),
-            primary: identity("user-main", "acct-main"),
-            active: identity("user-x", "acct-x"),
-            follow_archived: false,
-        };
-        assert_ne!(id, trust_id(&other_env, &target).unwrap());
+        assert_ne!(id, derive_observed(other_env, None, false).unwrap().trust);
     }
 
     #[test]
@@ -3617,16 +3397,10 @@ mod tests {
             provider_name: Some("Name Two".into()),
             ..a.clone()
         };
-        let target = Target {
-            provider: "custom".into(),
-            primary: identity("user-main", "acct-main"),
-            active: identity("user-main", "acct-main"),
-            follow_archived: false,
-        };
         assert!(same_verified_env(&a, &b));
         assert_eq!(
-            trust_id(&a, &target).unwrap(),
-            trust_id(&b, &target).unwrap()
+            derive_observed(a, None, false).unwrap().trust,
+            derive_observed(b, None, false).unwrap().trust
         );
     }
 

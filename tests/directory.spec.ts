@@ -235,14 +235,14 @@ test('first API approval keeps the privacy warning and controls visible at 540 �
   api.accounts[1].primary = true
   api.providers[0].current = true
   await desktop(page,{...setup,status:'paused',message:'primary_selected',login:'',active:team,primary:team,
-    provider:'custom',providerName:'Tide API',endpoint:api.providers[0].endpoint,source:'primary',catalog:api})
+    provider:'custom',providerName:'Tide API',endpoint:api.providers[0].endpoint,source:'',catalog:api})
   await page.getByRole('button',{name:/查看同步目标/}).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.locator('.relay-warning')).toBeInViewport({ratio:1})
   await expect(dialog.locator('.dialog-foot .primary')).toBeInViewport({ratio:1})
   await expect(dialog.locator('details,summary')).toHaveCount(0)
   await expect(dialog.locator('.dialog-scroll .impact')).toContainText('本机备份')
-  await expect(dialog.getByRole('radio',{name:'固定到主账号'})).toBeChecked()
+  await expect(dialog.getByRole('radio',{name:'固定到 OpenAI'})).toBeChecked()
   expect(await commands(page)).toEqual(['preview/'])
   await fits(page)
 })

@@ -10,20 +10,14 @@ const props = defineProps<{
   language: ResolvedLanguage
   waitingOnly: boolean
   showNoop: boolean
-  ownershipOnly?: boolean
 }>()
 
 const routes = computed(() => destinations(props.snapshot, props.t))
-const activeAccount = computed(() => accountText(props.snapshot, routes.value.active.id, props.t))
-const archiveAccount = computed(() => accountText(props.snapshot, routes.value.archive.id, props.t))
+const relay = computed(() => props.snapshot.provider === 'custom')
+const activeAccount = computed(() => relay.value ? props.t('routes.preserve') : accountText(props.snapshot, routes.value.active.id, props.t))
+const archiveAccount = computed(() => relay.value ? props.t('routes.preserve') : accountText(props.snapshot, routes.value.archive.id, props.t))
 const activeCount = computed(() => numberText(Math.max(0, props.snapshot.threads - props.snapshot.archives), props.language))
 const archivedCount = computed(() => numberText(props.snapshot.archives, props.language))
-const sourceNote = computed(() => {
-  if (props.snapshot.login || !props.snapshot.primary) return ''
-  if (props.snapshot.source === 'last') return props.t('identity.lastNote')
-  if (props.snapshot.source === 'primary') return props.t('identity.primaryNote')
-  return ''
-})
 const hasChanges = computed(() => Boolean(props.snapshot.threads || props.snapshot.files || props.snapshot.rows))
 </script>
 
@@ -45,7 +39,6 @@ const hasChanges = computed(() => Boolean(props.snapshot.threads || props.snapsh
       <dd class="account-text">
         {{ activeAccount }}
         <small v-if="routes.active.workspace">{{ t('identity.workspace') }} {{ routes.active.workspace }}</small>
-        <small v-if="sourceNote">{{ sourceNote }}</small>
       </dd>
     </div>
     <div class="fact">
@@ -53,7 +46,9 @@ const hasChanges = computed(() => Boolean(props.snapshot.threads || props.snapsh
       <dd class="account-text">
         {{ archiveAccount }}
         <small v-if="routes.archive.workspace">{{ t('identity.workspace') }} {{ routes.archive.workspace }}</small>
-        <small>{{ routes.archive.pinned ? `${t('settings.rule.fixedTitle')} · ${routes.archive.route}` : t('routes.follow') }}</small>
+        <small v-if="!routes.archive.pinned">{{ t('routes.follow') }}</small>
+        <small v-else-if="relay">{{ t('routes.keepOpenai') }}</small>
+        <small v-else>{{ t('settings.rule.fixedTitle') }} · {{ routes.archive.route }}</small>
       </dd>
     </div>
   </dl>
@@ -64,7 +59,7 @@ const hasChanges = computed(() => Boolean(props.snapshot.threads || props.snapsh
       <span class="detail">{{ t('stats.active') }} {{ activeCount }} · {{ t('stats.archived') }} {{ archivedCount }}</span>
       <small>
         <template v-if="snapshot.busy">{{ syncWaitingText(snapshot.threads, snapshot.busy, snapshot.busyTitles, language, 'preview') }}{{ language === 'en' ? ' ' : '' }}</template>
-        <template v-if="!ownershipOnly && (snapshot.threads > snapshot.busy || snapshot.files || snapshot.rows)">{{ t('preview.safeNote') }}</template>
+        <template v-if="snapshot.threads > snapshot.busy || snapshot.files || snapshot.rows">{{ t('preview.safeNote') }}</template>
       </small>
     </template>
     <b v-else>{{ t('preview.noop') }}</b>
