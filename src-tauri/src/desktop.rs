@@ -28,6 +28,7 @@ struct State {
     tx: Mutex<mpsc::Sender<Event>>,
     last: Mutex<Option<Snapshot>>,
     worker: Mutex<Option<thread::JoinHandle<()>>>,
+    opening: AtomicBool,
     closing: AtomicBool,
     cancel_scan: AtomicBool,
     draining: AtomicBool,
@@ -40,6 +41,7 @@ enum Event {
         progress: Option<Channel<[usize; 2]>>,
         reply: Option<mpsc::Sender<Result<Snapshot, String>>>,
     },
+    WindowClosed,
     Shutdown,
 }
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -165,11 +167,46 @@ fn cached(app: &AppHandle) -> Option<Snapshot> {
     last.clone()
 }
 fn show_main(app: &AppHandle) {
+    let Some(state) = app.try_state::<Arc<State>>() else {
+        return;
+    };
+    if state.closing.load(Ordering::SeqCst) {
+        return;
+    }
     if let Some(window) = app.get_webview_window(MAIN) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        return;
     }
+    if state.opening.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    // WebView2 creation can deadlock inside a synchronous tray or single-instance callback.
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Arc<State>>();
+        let result = app
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|w| w.label == MAIN)
+            .ok_or(tauri::Error::WindowNotFound)
+            .and_then(|config| tauri::WebviewWindowBuilder::from_config(&app, config))
+            .and_then(|builder| builder.visible(true).build());
+        state.opening.store(false, Ordering::SeqCst);
+        if result.is_err() && !state.closing.load(Ordering::SeqCst) {
+            app.dialog()
+                .message(tr(
+                    system_english(),
+                    "无法打开主窗口，请从托盘重试。",
+                    "Unable to open the main window. Try again from the tray.",
+                ))
+                .title("Suisei")
+                .show(|_| {});
+        }
+    });
 }
 fn build_menu(app: &AppHandle, snap: Option<&Snapshot>) -> tauri::Result<Menu<Wry>> {
     let is_en = snap
@@ -374,7 +411,11 @@ impl Kind {
         }
     }
 }
-async fn pick(app: &AppHandle, kind: Kind) -> Result<Snapshot, String> {
+async fn pick(
+    app: &AppHandle,
+    window: tauri::WebviewWindow,
+    kind: Kind,
+) -> Result<Snapshot, String> {
     let is_en = {
         if app.state::<Arc<State>>().closing.load(Ordering::SeqCst) {
             return Err("unavailable".into());
@@ -399,6 +440,7 @@ async fn pick(app: &AppHandle, kind: Kind) -> Result<Snapshot, String> {
         handle
             .dialog()
             .file()
+            .set_parent(&window)
             .set_title(title)
             .blocking_pick_folder()
     })
@@ -442,8 +484,8 @@ async fn control(
             Some(snapshot) => Ok(snapshot),
             None => request(&app, "status", "", None).await,
         },
-        "pickHome" => pick(&app, Kind::Home).await,
-        "pickCc" => pick(&app, Kind::Cc).await,
+        "pickHome" => pick(&app, window, Kind::Home).await,
+        "pickCc" => pick(&app, window, Kind::Cc).await,
         "sessions" => {
             app.state::<Arc<State>>()
                 .cancel_scan
@@ -664,6 +706,15 @@ fn worker(app: AppHandle, rx: mpsc::Receiver<Event>, home: PathBuf, app_dir: Pat
                     let _ = reply.send(result);
                 }
             }
+            Ok(Event::WindowClosed) => {
+                // An abandoned preview blocks automatic sync until it expires.
+                if !service.snapshot().token.is_empty() {
+                    let _ = service.handle("cancel", "");
+                    let snapshot = service.snapshot();
+                    publish(&app, &snapshot, previous);
+                    previous = Some(notify_state(&snapshot));
+                }
+            }
             Ok(Event::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
@@ -699,6 +750,7 @@ pub fn run() -> anyhow::Result<()> {
         .find(|w| w.label == MAIN)
     {
         main.decorations = !cfg!(windows);
+        main.create = !cfg!(windows) || !launched_background();
     }
     let builder =
         tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -722,6 +774,7 @@ pub fn run() -> anyhow::Result<()> {
                 tx: Mutex::new(tx),
                 last: Mutex::new(None),
                 worker: Mutex::new(None),
+                opening: AtomicBool::new(false),
                 closing: AtomicBool::new(false),
                 cancel_scan: AtomicBool::new(false),
                 draining: AtomicBool::new(false),
@@ -747,18 +800,31 @@ pub fn run() -> anyhow::Result<()> {
             _ => {}
         })
         .on_window_event(|window, event| {
-            if window.label() == MAIN {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    if !window.state::<Arc<State>>().closing.load(Ordering::SeqCst) {
-                        api.prevent_close();
-                        let _ = window.hide();
-                    }
+            if window.label() != MAIN {
+                return;
+            }
+            match event {
+                WindowEvent::Destroyed if cfg!(windows) => {
+                    let state = window.state::<Arc<State>>();
+                    let _ = lock(&state.tx).send(Event::WindowClosed);
                 }
+                WindowEvent::CloseRequested { api, .. }
+                    if !cfg!(windows)
+                        && !window.state::<Arc<State>>().closing.load(Ordering::SeqCst) =>
+                {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                _ => {}
             }
         })
         .build(context)
         .map_err(|error| anyhow::anyhow!("{error}"))?
         .run(|app, event| match event {
+            // Destroying the last window sends None. Tray Quit and startup failures use app.exit(code).
+            RunEvent::ExitRequested {
+                code: None, api, ..
+            } if cfg!(windows) => api.prevent_exit(),
             RunEvent::ExitRequested { api, .. } => {
                 let state = app.state::<Arc<State>>();
                 state.closing.store(true, Ordering::SeqCst);

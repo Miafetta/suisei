@@ -89,8 +89,13 @@ async function launch(upgrade) {
     assert.deepEqual(data.trusts,[])
     for (const dir of [legacy,current]) assert(exists(join(dir,'service.lock')))
     if (!upgrade) {
+      const hasWebView = () => run('powershell.exe','-NoProfile','-NonInteractive','-Command',
+        `[bool](Get-CimInstance Win32_Process -Filter "ParentProcessId=${child.pid} AND Name='msedgewebview2.exe'" -ErrorAction Stop)`
+      ).trim() === 'True'
+      if (win) assert(!hasWebView(), 'Background startup created WebView2')
       run(exe)
-      await delay(500)
+      if (win) await until(hasWebView)
+      else await delay(500)
       assert.equal(child.exitCode,null,'Second launch displaced the original process')
     }
   } finally {

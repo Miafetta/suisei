@@ -973,6 +973,20 @@ test('title bar navigation reflects the page trail without sending sync requests
   expect(await calls(page)).toEqual(['status/'])
 })
 
+test('desktop suppresses browser menus in the main window and preview dialog', async ({page}) => {
+  await desktop(page)
+  const menuBlocked = () => page.evaluate(() => {
+    const event = new MouseEvent('contextmenu', {bubbles: true, cancelable: true})
+    const target = document.querySelector('dialog[open]') ?? document.body
+    target.dispatchEvent(event)
+    return event.defaultPrevented
+  })
+  expect(await menuBlocked()).toBe(true)
+  await page.getByRole('button', {name: /查看同步目标/}).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  expect(await menuBlocked()).toBe(true)
+})
+
 test('Windows caption controls use the native window and close request',async ({page})=>{
   await desktop(page,synced)
   const bar = page.locator('.titlebar')

@@ -2,6 +2,12 @@
 
 发布日期与安装包见 [GitHub Releases](https://github.com/Miafetta/suisei/releases)。
 
+## 0.3.1
+
+- Windows 后台启动时不再加载 WebView2。关闭主窗口后释放界面内存，托盘和自动同步继续运行。
+- Windows 关闭窗口时取消未确认的预览，避免预览阻塞后台同步。最小化可保留当前页面和预览。
+- 移除桌面界面的浏览器默认右键菜单，保留应用内菜单和系统托盘菜单。
+
 ## 0.3.0
 
 - 中转站无需绑定 OpenAI 账号，只更新会话的 `model_provider`，保留文件和索引原有归属。
